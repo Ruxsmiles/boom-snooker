@@ -18,7 +18,9 @@ export const GLYPHS = {
   restore: 'chuangkouhuanyuan',
   close: 'guanbi',
   /** 备用图标（暂时没用） */
-  spare: 'siluoketaiqiu'
+  spare: 'siluoketaiqiu',
+  /** 练习模式（斯诺克台球图形） */
+  practice: 'siluoketaiqiu'
 } as const
 
 export type IconName = keyof typeof GLYPHS

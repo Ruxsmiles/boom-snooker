@@ -14,8 +14,15 @@ files:
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  # 内置的 QQ2D 游戏目录只走 extraResources（resources/game → 安装目录/resources/game），不进 asar
+  - '!resources/game/**'
 asarUnpack:
   - resources/**
+  # koffi 的原生二进制（FFI 调 Win32 用）；.node 必须在 asar 外才能加载
+  - node_modules/@koromix/**
+extraResources:
+  - from: resources/game
+    to: game
 win:
   executableName: snooker
   # 显式指定，别依赖"约定找 build/icon.ico" —— 以后换图漏改一处就会静默退回 Electron 默认图标

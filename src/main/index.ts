@@ -10,10 +10,20 @@ import { registerStoreIpc } from './store'
 import { initTheme } from './theme'
 import { destroyTray, initTray, setQuitting } from './tray'
 import { initUpdater, registerUpdaterIpc } from './updater'
+import { initPractice, shutdownPractice } from './practice'
 import { createMainWindow, getMainWindow, registerWindowIpc, showMainWindow } from './window'
 
 // 日志最先起来：启动阶段（建窗口之前）出问题也要留证据
 initLogging()
+
+/**
+ * 练习模式要把 QQ2D 游戏窗口 SetParent 成练习窗口的子窗口（见 src/main/practice）。
+ * 但 Chromium 默认用 DirectComposition 合成网页内容（Intermediate D3D Window，WS_EX_NOREDIRECTIONBITMAP），
+ * 它永远盖在同级 GDI 子窗口之上，导致游戏画面被网页内容挡住（实测 2026-12-30）。
+ * 关掉 DirectComposition 后网页走普通重定向表面，游戏子窗口（z-order 更靠上）就能正常显示。
+ * 必须早于 app ready 设置，且是全局开关。
+ */
+app.commandLine.appendSwitch('disable-direct-composition')
 
 // 单实例：第二次启动不再开新窗口，直接把已有窗口叫到前面
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
@@ -49,6 +59,7 @@ if (!gotSingleInstanceLock) {
     registerAutoStartIpc()
     registerMediaIpc()
     registerUpdaterIpc()
+    initPractice()
 
     // 开发期 F12 开关 DevTools，生产期忽略 Ctrl+R
     app.on('browser-window-created', (_, window) => {
@@ -83,6 +94,7 @@ if (!gotSingleInstanceLock) {
 
   app.on('will-quit', () => {
     destroyTray()
+    shutdownPractice()
   })
 
   /**

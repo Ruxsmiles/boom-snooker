@@ -30,6 +30,7 @@ import {
   type AppPreferences,
   type StartPagePreferences
 } from '@shared/types/system'
+import type { PracticePreferences } from '@shared/types/practice'
 
 /** 默认最小化到托盘：教学工具属于"随时查一眼"，关一次就退出太打断 */
 const DEFAULTS: AppPreferences = {
@@ -43,7 +44,9 @@ const DEFAULTS: AppPreferences = {
     manualEnter: false,
     autoEnterSeconds: START_PAGE_DEFAULT_SECONDS,
     poemCategories: []
-  }
+  },
+  // 练习模式：规则模拟默认开（用户可关，关了就记住）
+  practice: { ruleEnabled: true }
 }
 
 const FILE_NAME = 'app-settings.json'
@@ -54,7 +57,17 @@ let current: AppPreferences = clone(DEFAULTS)
 function clone(value: AppPreferences): AppPreferences {
   return {
     ...value,
-    startPage: { ...value.startPage, poemCategories: [...value.startPage.poemCategories] }
+    startPage: { ...value.startPage, poemCategories: [...value.startPage.poemCategories] },
+    practice: { ...value.practice }
+  }
+}
+
+/** 练习偏好：字段逐项校验，坏值回退（老版本 preferences 文件里没有这一段 → 走默认） */
+function normalizePractice(raw: unknown, fallback: PracticePreferences): PracticePreferences {
+  if (typeof raw !== 'object' || raw === null) return { ...fallback }
+  const value = raw as Partial<PracticePreferences>
+  return {
+    ruleEnabled: typeof value.ruleEnabled === 'boolean' ? value.ruleEnabled : fallback.ruleEnabled
   }
 }
 
@@ -111,7 +124,8 @@ export function initPreferences(): boolean {
           : DEFAULTS.closeAction,
       openAtLogin: typeof parsed.openAtLogin === 'boolean' ? parsed.openAtLogin : false,
       trayHintShown: typeof parsed.trayHintShown === 'boolean' ? parsed.trayHintShown : false,
-      startPage: normalizeStartPage(parsed.startPage, DEFAULTS.startPage)
+      startPage: normalizeStartPage(parsed.startPage, DEFAULTS.startPage),
+      practice: normalizePractice(parsed.practice, DEFAULTS.practice)
     }
     return false
   } catch {
@@ -134,7 +148,10 @@ export function updatePreferences(patch: Partial<AppPreferences>): AppPreference
     // 启动页是嵌套对象：渲染层每次传完整的一份，这里再按字段兜一次
     startPage: patch.startPage
       ? normalizeStartPage(patch.startPage, current.startPage)
-      : current.startPage
+      : current.startPage,
+    practice: patch.practice
+      ? normalizePractice(patch.practice, current.practice)
+      : current.practice
   }
 
   current = next

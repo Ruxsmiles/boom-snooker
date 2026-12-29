@@ -1,0 +1,205 @@
+<script setup lang="ts">
+/**
+ * 练习模式入口页（主窗口内，2026-12-30）
+ *
+ * 侧栏「练习 → 斯诺克练习」进这里：说明 + 开始练习 + 规则开关 + 当前状态。
+ * 真正的练习画面在独立的练习窗口（/practice-live）里。
+ */
+import { computed } from 'vue'
+import { usePracticeStore } from '@renderer/stores'
+import { GAME_SIZE_LABEL } from '@renderer/stores/practice'
+
+const practice = usePracticeStore()
+const s = computed(() => practice.state)
+
+async function onStart(): Promise<void> {
+  try {
+    await practice.start()
+  } catch {
+    // 错误由主进程写进 state.error，页面展示
+  }
+}
+
+function onRuleChange(value: string | number | boolean): void {
+  void practice.setRule(Boolean(value))
+}
+</script>
+
+<template>
+  <section class="practice">
+    <header class="card hero">
+      <p class="hero__eyebrow">PRACTICE</p>
+      <h1 class="hero__title">斯诺克练习</h1>
+      <p class="hero__sub">
+        在应用里直接开一局 QQ2D 斯诺克：自动进入斯诺克模式（不用再选游戏类型），可选规则模拟， 支持
+        F7 / 滚轮 返回上一杆。
+      </p>
+
+      <div class="hero__actions">
+        <el-button
+          v-if="!s.active"
+          type="primary"
+          size="large"
+          :loading="practice.starting"
+          @click="onStart"
+        >
+          开始练习
+        </el-button>
+        <template v-else>
+          <el-button type="primary" size="large" @click="onStart">返回练习窗口</el-button>
+          <span class="hero__status">练习进行中 · {{ s.status }}</span>
+        </template>
+      </div>
+
+      <el-alert
+        v-if="s.error"
+        class="hero__alert"
+        :title="s.error"
+        type="error"
+        :closable="false"
+        show-icon
+      />
+    </header>
+
+    <div class="grid">
+      <article class="card block">
+        <h2 class="block__title">规则模拟</h2>
+        <div class="row">
+          <div class="row__text">
+            <p class="row__label">启用斯诺克规则模拟</p>
+            <p class="row__desc">
+              红彩交替；红球没打完之前彩球进袋自动复位；红球清完后按 黄 → 绿 → 棕 → 蓝 → 粉 → 黑
+              顺序打彩球，打错也会复位。默认开启，关掉后会记住。
+            </p>
+          </div>
+          <el-switch :model-value="s.ruleEnabled" @change="onRuleChange" />
+        </div>
+      </article>
+
+      <article class="card block">
+        <h2 class="block__title">操作方式</h2>
+        <ul class="tips">
+          <li>点「开始练习」会弹出练习窗口（最大化）并直接以斯诺克模式启动游戏。</li>
+          <li>
+            练习窗口右侧面板：规则目标 / 剩余红球、撤销上一杆、重做、历史、游戏设置、
+            切换大小窗口（当前 {{ GAME_SIZE_LABEL(s.gameWidth) }}）。
+          </li>
+          <li>
+            快捷键：<b>F7</b> / 滚轮↑ 撤销上一杆，<b>F8</b> / 滚轮↓ 重做，<b>F10</b> 结束练习；
+            滚轮需鼠标在球桌上才生效。
+          </li>
+          <li>结束练习（面板按钮 / F10 / 练习窗口的关闭按钮）会关闭游戏并恢复主窗口。</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.practice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  padding: clamp(16px, 2.2vw, 28px);
+}
+
+.hero {
+  padding: clamp(1.25rem, 2.2vw, 2rem);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--primary) 10%, transparent), transparent 62%),
+    var(--surface-1);
+}
+
+.hero__eyebrow {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--text-3);
+  letter-spacing: 0.28em;
+}
+
+.hero__title {
+  margin: 0.375rem 0 0;
+  font-size: clamp(1.375rem, 2vw, 1.75rem);
+  font-weight: 500;
+  color: var(--text-1);
+}
+
+.hero__sub {
+  max-width: 46rem;
+  margin: 0.5rem 0 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.8;
+  color: var(--text-2);
+}
+
+.hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin-top: 1.25rem;
+}
+
+.hero__status {
+  font-size: var(--font-size-sm);
+  color: var(--text-2);
+}
+
+.hero__alert {
+  margin-top: 0.875rem;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  gap: 0.875rem;
+  align-items: start;
+}
+
+.block {
+  padding: clamp(1rem, 1.8vw, 1.5rem);
+}
+
+.block__title {
+  margin: 0;
+  font-size: var(--font-size-lg);
+  font-weight: 500;
+  color: var(--text-1);
+}
+
+.row {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-top: 0.75rem;
+}
+
+.row__text {
+  min-width: 0;
+}
+
+.row__label {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-1);
+}
+
+.row__desc {
+  margin: 0.25rem 0 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.8;
+  color: var(--text-3);
+}
+
+.tips {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+  padding-left: 1.125rem;
+  font-size: var(--font-size-sm);
+  line-height: 1.8;
+  color: var(--text-2);
+}
+</style>

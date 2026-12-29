@@ -6,6 +6,7 @@ import type { LogApi, LogLevel } from '@shared/types/log'
 import type { CacheFileInfo, LocalStoreApi } from '@shared/types/storage'
 import type { AppPreferences, AutoStartState, SystemApi } from '@shared/types/system'
 import type { MediaApi, MediaCacheStats, PrefetchProgress } from '@shared/types/media'
+import type { PracticeApi, PracticeState } from '@shared/types/practice'
 import type { ThemeApi, ThemeMode, ThemeState } from '@shared/types/theme'
 import type { UpdateState, UpdaterApi } from '@shared/types/update'
 import type { WindowControls } from '@shared/types/window'
@@ -21,9 +22,39 @@ const api: {
   system: SystemApi
   media: MediaApi
   updater: UpdaterApi
+  practice: PracticeApi
 } = {
   app: {
     info: () => ipcRenderer.invoke('app:info')
+  },
+  practice: {
+    state: (): Promise<PracticeState> => ipcRenderer.invoke('practice:get-state'),
+    start: (): Promise<PracticeState> => ipcRenderer.invoke('practice:start'),
+    stop: (): Promise<PracticeState> => ipcRenderer.invoke('practice:stop'),
+    undo: (): Promise<void> => ipcRenderer.invoke('practice:undo'),
+    redo: (): Promise<void> => ipcRenderer.invoke('practice:redo'),
+    setRule: (enabled: boolean): Promise<PracticeState> =>
+      ipcRenderer.invoke('practice:set-rule', enabled),
+    embedRect: (x: number, y: number, width: number, height: number): void =>
+      ipcRenderer.send('practice:embed-rect', x, y, width, height),
+    openGameSettings: (): Promise<void> => ipcRenderer.invoke('practice:game-settings'),
+    toggleGameSize: (): Promise<void> => ipcRenderer.invoke('practice:toggle-size'),
+    onState: (callback: (state: PracticeState) => void): (() => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, state: PracticeState): void =>
+        callback(state)
+      ipcRenderer.on('practice:state', handler)
+      return () => ipcRenderer.removeListener('practice:state', handler)
+    },
+    onHotkey: (callback: (key: string) => void): (() => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, key: string): void => callback(key)
+      ipcRenderer.on('practice:hotkey', handler)
+      return () => ipcRenderer.removeListener('practice:hotkey', handler)
+    },
+    onAskStop: (callback: () => void): (() => void) => {
+      const handler = (): void => callback()
+      ipcRenderer.on('practice:ask-stop', handler)
+      return () => ipcRenderer.removeListener('practice:ask-stop', handler)
+    }
   },
   system: {
     prefs: (): Promise<AppPreferences> => ipcRenderer.invoke('prefs:get'),

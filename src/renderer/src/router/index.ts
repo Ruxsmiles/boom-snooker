@@ -33,6 +33,13 @@ export const router = createRouter({
       meta: { title: '启动' }
     },
     {
+      // 练习窗口（独立窗口，最大化、无边框；不在 MainLayout 里）
+      path: '/practice-live',
+      name: 'practice-live',
+      component: () => import('@renderer/views/PracticeLiveView.vue'),
+      meta: { title: '斯诺克练习' }
+    },
+    {
       path: '/',
       component: MainLayout,
       children: [
@@ -41,6 +48,13 @@ export const router = createRouter({
           name: 'home',
           component: () => import('@renderer/views/HomeView.vue'),
           meta: { title: '主页' }
+        },
+        {
+          // 练习模式入口页（主窗口内）：开始练习 / 规则开关 / 状态
+          path: 'practice',
+          name: 'practice',
+          component: () => import('@renderer/views/PracticeView.vue'),
+          meta: { title: '斯诺克练习' }
         },
         {
           path: 'balls/:color',

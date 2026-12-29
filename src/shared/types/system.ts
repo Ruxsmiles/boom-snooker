@@ -3,6 +3,7 @@
  *
  * 注意：这里的偏好是**本机偏好**，不属于账号数据、不进快照、不上云。
  */
+import type { PracticePreferences } from './practice'
 
 /** 关闭主窗口时的行为 */
 export type CloseAction =
@@ -48,6 +49,8 @@ export interface AppPreferences {
   trayHintShown: boolean
   /** 启动页（显示与否 / 自动进入秒数 / 诗句类别） */
   startPage: StartPagePreferences
+  /** 练习模式（规则模拟开关；游戏与内置资源随安装包分发） */
+  practice: PracticePreferences
 }
 
 export interface AutoStartState {

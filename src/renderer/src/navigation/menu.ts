@@ -92,6 +92,12 @@ export const navGroups: NavGroup[] = [
     }))
   },
   {
+    key: 'practice',
+    label: '练习',
+    icon: 'practice',
+    items: [{ label: '斯诺克练习', path: '/practice' }]
+  },
+  {
     key: 'more',
     label: '更多',
     icon: 'more',

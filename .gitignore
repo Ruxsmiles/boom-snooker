@@ -57,3 +57,6 @@ pkg*/
 # 两者都属于"本机工作资料"，不是要随代码分发的产物。
 docs/
 AGENTS.md
+
+# 内置游戏文件（scripts/prepare-game.mjs 从本机 QQ2D 目录复制，不进 Git）
+resources/game/

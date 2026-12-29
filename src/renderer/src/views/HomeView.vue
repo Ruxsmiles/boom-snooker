@@ -13,13 +13,26 @@
  * 这样既能在线改文案，又不会因为断网让首页开天窗。
  */
 import { computed } from 'vue'
+import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import DataGate from '@renderer/components/DataGate.vue'
 import { HOME_SECTIONS } from '@renderer/content/home'
-import { useDatasetStore } from '@renderer/stores'
+import { useDatasetStore, usePracticeStore } from '@renderer/stores'
 
+const router = useRouter()
 const dataset = useDatasetStore()
+const practice = usePracticeStore()
 const { balls, advanced, version, lastSyncAt, content } = storeToRefs(dataset)
+
+/** 首页「开始练习」：启动并跳到入口页（练习窗口由主进程弹出，主窗口最小化） */
+async function onStartPractice(): Promise<void> {
+  try {
+    await practice.start()
+  } catch {
+    // 错误在 state.error 里，入口页会展示
+  }
+  void router.push({ name: 'practice' })
+}
 
 interface ViewSection {
   key: string
@@ -79,6 +92,18 @@ const stats = computed(() => [
           <span class="stat__label">{{ item.label }}</span>
         </li>
       </ul>
+
+      <div class="hero__actions">
+        <el-button
+          type="primary"
+          size="large"
+          :loading="practice.starting"
+          @click="onStartPractice"
+        >
+          开始练习
+        </el-button>
+        <span class="hero__action-hint">直接开一局斯诺克：规则模拟 · 返回上一杆</span>
+      </div>
     </header>
 
     <div class="sections">
@@ -150,6 +175,19 @@ const stats = computed(() => [
 .stat__label {
   font-size: var(--font-size-sm);
   color: var(--text-3);
+}
+
+.hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin-top: 1.25rem;
+}
+
+.hero__action-hint {
+  font-size: var(--font-size-sm);
+  color: var(--text-2);
 }
 
 /* 两段文案并排；窄窗口自动落成单列 */

@@ -7,11 +7,20 @@
 import { useAuthStore } from './auth'
 import { useDatasetStore } from './dataset'
 import { useNetworkStore } from './network'
+import { usePracticeStore } from './practice'
 import { useThemeStore } from './theme'
 import { useUiStore } from './ui'
 import { useUpdateStore } from './update'
 
-export { useAuthStore, useDatasetStore, useNetworkStore, useThemeStore, useUiStore, useUpdateStore }
+export {
+  useAuthStore,
+  useDatasetStore,
+  useNetworkStore,
+  usePracticeStore,
+  useThemeStore,
+  useUiStore,
+  useUpdateStore
+}
 
 /** 常用行类型一并从这里出，组件不用再深到 db.ts / shared */
 export type { Advanced, Ball, DictRow, SyncState } from './dataset'
@@ -45,4 +54,7 @@ export function bootstrapStores(): void {
   // 更新状态（U3）：越早订阅越好 —— 主进程 8s 首检的结果要靠它推过来，
   // 晚了会漏掉"启动瞬间就有新版"的那一次广播
   void useUpdateStore().init()
+
+  // 练习模式状态：订阅主进程的 practice:state 推送（入口页/练习窗口共用）
+  void usePracticeStore().init()
 }
