@@ -246,6 +246,8 @@ export const WS_EX_WINDOWEDGE = 0x00000100
 export const WS_EX_CLIENTEDGE = 0x00000200
 export const WS_EX_DLGMODALFRAME = 0x00000001
 export const WS_EX_TOPMOST = 0x00000008
+/** 工具窗口：不出现在任务栏、不进 Alt+Tab */
+export const WS_EX_TOOLWINDOW = 0x00000080
 
 export const SWP_NOSIZE = 0x0001
 export const SWP_NOMOVE = 0x0002
@@ -464,6 +466,23 @@ export function clientToScreen(hwnd: number, x: number, y: number): Point {
 
 export function getWindowLongPtr(hwnd: number, index: number): number {
   return GetWindowLongPtrWFn(hwnd, index)
+}
+
+/** 把窗口标成工具窗口（WS_EX_TOOLWINDOW）：任务栏不显示它的图标、Alt+Tab 里也不出现 */
+export function makeToolWindow(hwnd: number): void {
+  const ex = getWindowLongPtr(hwnd, GWL_EXSTYLE)
+  if ((ex & WS_EX_TOOLWINDOW) !== 0) return
+  setWindowLongPtr(hwnd, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW | 0)
+  // 通知窗口框架刷新，任务栏按钮才会立即更新
+  setWindowPos(
+    hwnd,
+    0,
+    0,
+    0,
+    0,
+    0,
+    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+  )
 }
 
 export function setWindowLongPtr(hwnd: number, index: number, value: number): number {

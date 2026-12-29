@@ -83,6 +83,20 @@ export type StageFn = (stage: PracticeLaunchStage, message: string) => void
  * 等 PocketRPG.exe 出现并找到它的主窗口。
  * 若游戏已经在跑：直接返回现有进程/窗口。
  */
+/**
+ * 把某进程的所有可见顶层窗口标成工具窗口：任务栏和 Alt+Tab 里不再出现它的按钮。
+ * 游戏的对话框挂上 owner 后本来就不进任务栏，但进程里还留着一个无 owner 的
+ * 顶层小窗口（Afx 类，屏幕外 136×39），它的任务栏图标要靠这个去掉。
+ */
+export function hideProcessTaskbarButtons(pid: number): void {
+  const hwnds: number[] = []
+  W.enumWindows((h) => {
+    if (W.getWindowPid(h) === pid && W.isWindowVisible(h)) hwnds.push(h)
+    return true
+  })
+  for (const h of hwnds) W.makeToolWindow(h)
+}
+
 export async function launchSnooker(gameDir: string, onStage: StageFn): Promise<LaunchResult> {
   const existing = findGamePids()
   if (existing.length > 0) {
@@ -90,7 +104,10 @@ export async function launchSnooker(gameDir: string, onStage: StageFn): Promise<
     onStage('waiting-game', '检测到游戏已在运行，正在连接…')
     for (let i = 0; i < 60; i++) {
       const hwnd = findGameWindow(pid)
-      if (hwnd) return { ok: true, pid, hwnd, message: '游戏已在运行' }
+      if (hwnd) {
+        hideProcessTaskbarButtons(pid)
+        return { ok: true, pid, hwnd, message: '游戏已在运行' }
+      }
       await sleep(150)
     }
     return { ok: false, message: '游戏进程在运行，但找不到游戏窗口' }
@@ -121,6 +138,8 @@ export async function launchSnooker(gameDir: string, onStage: StageFn): Promise<
 
   if (dlg) {
     onStage('selecting', '正在选择斯诺克…')
+    // 启动器对话框本身也不要在任务栏露脸（从出现到点击确定只有一秒左右）
+    W.makeToolWindow(dlg)
     await sleep(200)
     // 「选斯洛克 → 点确定」的自动化：偶发一次点不下去（实测第二次启动时出现过），多试几轮、换着方式触发
     for (let attempt = 1; attempt <= 6 && W.isWindow(dlg); attempt++) {
@@ -175,6 +194,7 @@ export async function launchSnooker(gameDir: string, onStage: StageFn): Promise<
     const pids = findGamePids()
     if (pids.length > 0) {
       pid = pids[0]
+      hideProcessTaskbarButtons(pid)
       break
     }
   }
@@ -190,7 +210,10 @@ export async function launchSnooker(gameDir: string, onStage: StageFn): Promise<
   // 等主窗口
   for (let i = 0; i < 160; i++) {
     const hwnd = findGameWindow(pid)
-    if (hwnd) return { ok: true, pid, hwnd, message: '' }
+    if (hwnd) {
+      hideProcessTaskbarButtons(pid)
+      return { ok: true, pid, hwnd, message: '' }
+    }
     await sleep(150)
   }
   return { ok: false, pid, message: '游戏进程已启动，但没等到游戏窗口' }
