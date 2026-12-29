@@ -10,6 +10,7 @@ import koffi from 'koffi'
 
 const user32 = koffi.load('user32.dll')
 const kernel32 = koffi.load('kernel32.dll')
+const gdi32 = koffi.load('gdi32.dll')
 
 /* ────────────────────────── 结构体 ────────────────────────── */
 
@@ -160,6 +161,13 @@ const GetParentFn = user32.func('uintptr __stdcall GetParent(uintptr hwnd)')
 const GetAncestorFn = user32.func('uintptr __stdcall GetAncestor(uintptr hwnd, uint32_t flags)')
 const GetWindowFn = user32.func('uintptr __stdcall GetWindow(uintptr hwnd, uint32_t cmd)')
 const IsIconicFn = user32.func('bool __stdcall IsIconic(uintptr hwnd)')
+const SetWindowRgnFn = user32.func(
+  'int __stdcall SetWindowRgn(uintptr hwnd, uintptr hrgn, bool redraw)'
+)
+const CreateRectRgnFn = gdi32.func(
+  'uintptr __stdcall CreateRectRgn(int x1, int y1, int x2, int y2)'
+)
+const DeleteObjectFn = gdi32.func('bool __stdcall DeleteObject(uintptr obj)')
 const ClientToScreenFn = user32.func(
   'bool __stdcall ClientToScreen(uintptr hwnd, _Inout_ POINT *pt)'
 )
@@ -433,6 +441,18 @@ export function getWindow(hwnd: number, cmd: number): number {
 
 export function isIconic(hwnd: number): boolean {
   return Boolean(IsIconicFn(hwnd))
+}
+
+export function createRectRgn(x1: number, y1: number, x2: number, y2: number): number {
+  return CreateRectRgnFn(x1, y1, x2, y2)
+}
+
+export function setWindowRgn(hwnd: number, hrgn: number, redraw: boolean): boolean {
+  return Boolean(SetWindowRgnFn(hwnd, hrgn, redraw))
+}
+
+export function deleteObject(obj: number): boolean {
+  return Boolean(DeleteObjectFn(obj))
 }
 
 /** 把窗口客户区坐标 (x,y) 换算成屏幕坐标 */

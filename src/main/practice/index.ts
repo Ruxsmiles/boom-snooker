@@ -46,10 +46,18 @@ interface Session {
   error: string | null
   /** 渲染层报上来的占位区左上角（物理像素，相对练习窗口内容区左上角） */
   embedPos: { x: number; y: number } | null
-  /** 上次实际摆到屏幕上的位置/尺寸（避免每 tick 重复 SetWindowPos） */
-  gameScreenPos: { x: number; y: number; w: number; h: number } | null
+  /**
+   * 游戏画面区（渲染子窗口 AfxWnd42，不含游戏自带标题栏）相对游戏窗口的偏移，
+   * 以及游戏窗口自身尺寸。state 里的 gameWidth/gameHeight = 画面区尺寸（= 渲染层占位区大小）。
+   */
+  viewRelX: number
+  viewRelY: number
+  winWidth: number
+  winHeight: number
   gameWidth: number
   gameHeight: number
+  /** 正在切换大小窗口（期间游戏窗口先藏起来，避免闪） */
+  sizeToggling: boolean
   startTaskRunning: boolean
   closing: boolean
   stateTimer: NodeJS.Timeout | null
@@ -179,7 +187,7 @@ function broadcast(): void {
   }
 }
 
-/** 每 200ms 检查一遍：状态变了才推；顺便盯游戏窗口存活/尺寸、摆正画面、跟住练习窗口位置 */
+/** 每 200ms 检查一遍：状态变了才推；顺便盯游戏窗口存活/画面区变化、跟住练习窗口位置 */
 function tickState(s: Session): void {
   if (session !== s) return
   if (s.gameHwnd) {
@@ -190,22 +198,8 @@ function tickState(s: Session): void {
       s.gamePid = 0
       s.buttons = null
       s.engine.gameHwnd = 0
-      s.gameScreenPos = null
     } else if (s.embedded) {
-      const size = W.getClientSize(s.gameHwnd)
-      if (
-        size.width > 0 &&
-        size.height > 0 &&
-        (size.width !== s.gameWidth || size.height !== s.gameHeight)
-      ) {
-        // 游戏自己换了大小窗口（1024×738 ↔ 800×600）：更新状态（渲染层会改占位区并重新报位置），按钮表重取
-        s.gameWidth = size.width
-        s.gameHeight = size.height
-        s.buttons = G.collectGameButtons(s.gameHwnd)
-        s.gameScreenPos = null
-      }
-      // 自愈：游戏自带标题栏按钮/渲染区若被它自己画回来就再摆正；位置跟着占位区走
-      G.fitGameView(s.gameHwnd)
+      applyViewIfChanged(s)
       placeGame(s)
     }
   }
@@ -216,31 +210,55 @@ function tickState(s: Session): void {
   }
 }
 
-/** 把游戏窗口按占位区摆到屏幕上的对应位置（归属顶层窗口用屏幕坐标：宿主客户区原点 + 占位区偏移） */
+/**
+ * 量游戏画面区（渲染子窗口）；尺寸/偏移有变化就更新状态并重新裁剪窗口区域。
+ * 游戏切大/小窗口后画面区尺寸会变（1024×712 ↔ 小窗口按游戏实测），渲染层据此调整占位区大小。
+ */
+function applyViewIfChanged(s: Session): boolean {
+  const view = G.measureGameView(s.gameHwnd)
+  if (!view) return false
+  const win = W.getClientSize(s.gameHwnd)
+  const changed =
+    view.width !== s.gameWidth ||
+    view.height !== s.gameHeight ||
+    view.relX !== s.viewRelX ||
+    view.relY !== s.viewRelY ||
+    win.width !== s.winWidth ||
+    win.height !== s.winHeight
+  if (changed) {
+    s.gameWidth = view.width
+    s.gameHeight = view.height
+    s.viewRelX = view.relX
+    s.viewRelY = view.relY
+    s.winWidth = win.width || view.width
+    s.winHeight = win.height || view.height
+    s.buttons = G.collectGameButtons(s.gameHwnd)
+    G.clipToView(s.gameHwnd, view)
+  }
+  return changed
+}
+
+/** 把游戏窗口按占位区摆到屏幕上的对应位置（画面区对齐占位区：窗口位置 = 占位区原点 - 画面区在窗口内的偏移） */
 function placeGame(s: Session): void {
   if (!s.embedded || !s.gameHwnd || !s.embedPos || !W.isWindow(s.gameHwnd)) return
   // 练习窗口最小化时不动游戏窗口（归属窗口会被系统一起最小化，挪到 -32000 附近）
   if (W.isIconic(s.hostHwnd)) return
   const origin = W.clientToScreen(s.hostHwnd, 0, 0)
-  const x = origin.x + s.embedPos.x
-  const y = origin.y + s.embedPos.y
+  const x = origin.x + s.embedPos.x - s.viewRelX
+  const y = origin.y + s.embedPos.y - s.viewRelY
   // 用实际矩形判断（不用缓存）：最小化/还原后窗口可能被系统挪走，必须拉回来
   const r = W.getWindowRect(s.gameHwnd)
   const mismatch =
     r.left !== x ||
     r.top !== y ||
-    r.right - r.left !== s.gameWidth ||
-    r.bottom - r.top !== s.gameHeight
-  if (!mismatch) {
-    s.gameScreenPos = { x, y, w: s.gameWidth, h: s.gameHeight }
-    return
-  }
+    r.right - r.left !== s.winWidth ||
+    r.bottom - r.top !== s.winHeight
+  if (!mismatch) return
   if (W.isIconic(s.gameHwnd) || r.left <= -30000 || r.top <= -30000) {
     // 随宿主一起被最小化了：先还原（不抢焦点），再摆位置
     W.showWindow(s.gameHwnd, W.SW_SHOWNOACTIVATE)
   }
-  G.positionGameWindow(s.gameHwnd, x, y, s.gameWidth, s.gameHeight)
-  s.gameScreenPos = { x, y, w: s.gameWidth, h: s.gameHeight }
+  G.positionGameWindow(s.gameHwnd, x, y, s.winWidth, s.winHeight)
 }
 
 let stopConfirming = false
@@ -458,28 +476,40 @@ async function launchAndEmbed(s: Session): Promise<void> {
     s.engine.gameHwnd = res.hwnd
     if (!W.isWindow(res.hwnd)) throw new Error('游戏窗口已经关闭')
 
-    const size = W.getClientSize(res.hwnd)
-    s.gameWidth = size.width || GAME_BIG.width
-    s.gameHeight = size.height || GAME_BIG.height
-
     // 挂成练习窗口的归属顶层窗口（不是子窗口：光标/重绘/原生弹窗都正常）
     if (!G.attachGameWindow(res.hwnd, s.hostHwnd)) throw new Error('没能把游戏窗口挂到练习窗口上')
     s.embedded = true
     s.buttons = G.collectGameButtons(res.hwnd)
-    s.gameScreenPos = null
+    // 画面区 = 渲染子窗口 AfxWnd42（不含游戏自带标题栏那条）：
+    // 量出它 → 用窗口区域把窗口裁剪成只剩它 → 占位区按它的大小算；不去改游戏内部布局
+    const view = G.measureGameView(res.hwnd)
+    const winSize = W.getClientSize(res.hwnd)
+    s.gameWidth = view?.width ?? winSize.width
+    s.gameHeight = view?.height ?? winSize.height
+    s.viewRelX = view?.relX ?? 0
+    s.viewRelY = view?.relY ?? 0
+    s.winWidth = winSize.width || s.gameWidth
+    s.winHeight = winSize.height || s.gameHeight
+    if (view) G.clipToView(res.hwnd, view)
+    // 先藏再摆再显，避免初始位置跳一下
+    W.showWindow(res.hwnd, W.SW_HIDE)
     if (s.embedPos) {
       placeGame(s)
     } else {
-      // 渲染层还没来得及报占位区：先按宿主客户区居中摆
+      // 渲染层还没来得及报占位区：先按宿主客户区居中摆（按画面区居中）
       const origin = W.clientToScreen(s.hostHwnd, 0, 0)
       const host = W.getClientSize(s.hostHwnd)
-      const x = origin.x + Math.max(0, Math.round((host.width - s.gameWidth) / 2))
-      const y = origin.y + Math.max(0, Math.round((host.height - s.gameHeight) / 2))
-      G.positionGameWindow(res.hwnd, x, y, s.gameWidth, s.gameHeight)
-      s.gameScreenPos = { x, y, w: s.gameWidth, h: s.gameHeight }
+      const viewX = Math.max(0, Math.round((host.width - s.gameWidth) / 2))
+      const viewY = Math.max(0, Math.round((host.height - s.gameHeight) / 2))
+      G.positionGameWindow(
+        res.hwnd,
+        origin.x + viewX - s.viewRelX,
+        origin.y + viewY - s.viewRelY,
+        s.winWidth,
+        s.winHeight
+      )
     }
-    // 藏掉游戏自带标题栏、把画面撑满整个窗口
-    G.fitGameView(res.hwnd)
+    W.showWindow(res.hwnd, W.SW_SHOWNOACTIVATE)
     s.engine.addLog('游戏已嵌入练习窗口')
     s.launchStage = 'done'
     s.launchMessage = ''
@@ -547,9 +577,13 @@ async function startPractice(): Promise<PracticeState> {
     launchMessage: '',
     error: null,
     embedPos: null,
-    gameScreenPos: null,
+    viewRelX: 0,
+    viewRelY: 0,
+    winWidth: GAME_BIG.width,
+    winHeight: GAME_BIG.height,
     gameWidth: GAME_BIG.width,
     gameHeight: GAME_BIG.height,
+    sizeToggling: false,
     startTaskRunning: false,
     closing: false,
     stateTimer: null,
@@ -638,9 +672,39 @@ export function initPractice(): void {
     const s = session
     if (s?.buttons && s.gameHwnd && W.isWindow(s.gameHwnd)) G.openGameSettings(s.buttons)
   })
-  ipcMain.handle('practice:toggle-size', () => {
+  ipcMain.handle('practice:toggle-size', async () => {
     const s = session
-    if (s?.buttons && s.gameHwnd && W.isWindow(s.gameHwnd))
+    if (!s?.buttons || !s.gameHwnd || !W.isWindow(s.gameHwnd) || s.sizeToggling) return
+    s.sizeToggling = true
+    try {
+      const beforeW = s.gameWidth
+      const beforeH = s.gameHeight
+      // 先藏起来再让游戏换尺寸：换完前画面不可见，避免中间态闪一下
+      W.showWindow(s.gameHwnd, W.SW_HIDE)
       G.toggleGameSizeWindow(s.gameHwnd, s.buttons)
+      let changed = false
+      for (let i = 0; i < 60; i++) {
+        await G.sleep(40)
+        if (session !== s || !W.isWindow(s.gameHwnd)) break
+        const view = G.measureGameView(s.gameHwnd)
+        if (view && (view.width !== beforeW || view.height !== beforeH)) {
+          changed = true
+          break
+        }
+      }
+      if (session === s && W.isWindow(s.gameHwnd)) {
+        if (changed) {
+          applyViewIfChanged(s)
+          broadcast() // 渲染层拿到新 gameWidth/Height → 占位区改大小 → 发 embedRect
+          await G.sleep(160) // 等渲染层把新占位矩形报上来（onEmbedRect → placeGame）
+        }
+        if (session === s && W.isWindow(s.gameHwnd)) {
+          placeGame(s)
+          W.showWindow(s.gameHwnd, W.SW_SHOWNOACTIVATE)
+        }
+      }
+    } finally {
+      s.sizeToggling = false
+    }
   })
 }

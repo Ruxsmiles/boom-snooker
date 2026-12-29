@@ -112,6 +112,8 @@ const isLaunching = computed(() =>
 const sizeLabel = computed(() => GAME_SIZE_LABEL(s.value.gameWidth))
 
 const logsRef = ref<HTMLElement | null>(null)
+/** 状态与日志卡片：默认折叠，点标题展开（展开后日志区有最大高度、内部滚动，不顶出可视区） */
+const logsOpen = ref(false)
 watch(
   () => s.value.logs[s.value.logs.length - 1],
   async () => {
@@ -266,11 +268,21 @@ onBeforeUnmount(() => {
         </section>
 
         <section class="pcard pcard--logs">
-          <div class="pcard__head">
+          <button
+            class="pcard__toggle"
+            type="button"
+            :aria-expanded="logsOpen"
+            @click="logsOpen = !logsOpen"
+          >
             <span class="pcard__title">状态与日志</span>
-          </div>
-          <p class="status">{{ s.status }}</p>
-          <pre ref="logsRef" class="logs">{{ s.logs.join('\n') }}</pre>
+            <span class="pcard__chevron" :class="{ 'is-open': logsOpen }" aria-hidden="true"
+              >▾</span
+            >
+          </button>
+          <template v-if="logsOpen">
+            <p class="status">{{ s.status }}</p>
+            <pre ref="logsRef" class="logs">{{ s.logs.join('\n') }}</pre>
+          </template>
         </section>
       </aside>
 
@@ -440,7 +452,34 @@ onBeforeUnmount(() => {
 .pcard--logs {
   display: flex;
   flex-direction: column;
-  min-height: 9rem;
+  padding: 0.625rem 0.875rem;
+}
+
+/* 折叠卡片的标题行：整行可点 */
+.pcard__toggle {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+
+.pcard__chevron {
+  display: inline-block;
+  font-size: 0.75rem;
+  color: var(--text-3);
+  transition: transform 0.15s ease;
+}
+
+.pcard__chevron.is-open {
+  transform: rotate(180deg);
 }
 
 .pcard__head {
@@ -647,17 +686,17 @@ onBeforeUnmount(() => {
   color: var(--text-2);
 }
 
-/* 状态与日志 */
+/* 状态与日志（展开时） */
 .status {
-  margin: 0 0 0.375rem;
+  margin: 0.5rem 0 0.375rem;
   font-size: 0.8125rem;
   line-height: 1.6;
   color: var(--text-2);
 }
 
 .logs {
-  flex: 1;
-  min-height: 4rem;
+  /* 有最大高度（不超过可视区）、卡片内部滚动 */
+  max-height: clamp(6rem, 26vh, 16rem);
   margin: 0;
   padding: 0.5rem;
   overflow-y: auto;

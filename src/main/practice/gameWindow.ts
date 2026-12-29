@@ -211,7 +211,7 @@ export function attachGameWindow(gameHwnd: number, hostHwnd: number): boolean {
   return W.getWindow(gameHwnd, W.GW_OWNER) === hostHwnd
 }
 
-/** 按屏幕坐标把游戏窗口摆到 (x,y,w,h)（顶层窗口坐标是屏幕坐标） */
+/** 按屏幕坐标把游戏窗口摆到 (x,y,w,h)（顶层窗口坐标是屏幕坐标；不改变显示/隐藏） */
 export function positionGameWindow(
   gameHwnd: number,
   x: number,
@@ -219,54 +219,50 @@ export function positionGameWindow(
   w: number,
   h: number
 ): void {
-  W.setWindowPos(gameHwnd, 0, x, y, w, h, W.SWP_NOACTIVATE | W.SWP_SHOWWINDOW)
+  W.setWindowPos(gameHwnd, 0, x, y, w, h, W.SWP_NOACTIVATE)
 }
 
-/** 游戏自带标题栏按钮都在这条顶栏里（像素，窗口坐标） */
-const TITLE_BAR_HEIGHT = 30
+/** 游戏渲染子窗口（AfxWnd42）相对游戏窗口的位置与尺寸 —— 也就是球桌画面真正占用的区域 */
+export interface GameView {
+  relX: number
+  relY: number
+  width: number
+  height: number
+}
 
-/**
- * 让游戏画面占满整个窗口（1024×738 / 800×600），并把游戏自带的标题栏按钮藏掉。
- *   - 顶层模式下游戏会画出自己的 26px 标题栏（复位/播放/商城/最小化/关闭…），
- *     并把渲染子窗口 AfxWnd42 压到 712 高
- *   - 把顶行 Button 隐藏、把 AfxWnd42 撑到整个客户区 → 干净的整幅球桌
- *   - 幂等：没事可做时只做几次 GetWindowRect 比较；由状态轮询定期调用做自愈
- */
-export function fitGameView(gameHwnd: number): boolean {
-  if (!W.isWindow(gameHwnd)) return false
-  const size = W.getClientSize(gameHwnd)
-  const cw = size.width
-  const ch = size.height
-  if (cw < 200 || ch < 200) return false
-  const dlg = W.getWindowRect(gameHwnd)
-  let changed = false
-  const children: number[] = []
+/** 量出游戏渲染子窗口相对游戏窗口的位置/尺寸（大窗口 0,26,1024,712；小窗口按游戏自己的布局实测） */
+export function measureGameView(gameHwnd: number): GameView | null {
+  if (!W.isWindow(gameHwnd)) return null
+  const wr = W.getWindowRect(gameHwnd)
+  let af = 0
   W.enumChildWindows(gameHwnd, (h) => {
-    if (W.getParent(h) === gameHwnd) children.push(h)
+    if (W.getParent(h) === gameHwnd && W.getClassName(h) === 'AfxWnd42') {
+      af = h
+      return false
+    }
     return true
   })
-  for (const c of children) {
-    const cls = W.getClassName(c)
-    if (cls === 'Button') {
-      const r = W.getWindowRect(c)
-      if (r.top - dlg.top < TITLE_BAR_HEIGHT && W.isWindowVisible(c)) {
-        W.showWindow(c, W.SW_HIDE)
-        changed = true
-      }
-    } else if (cls === 'AfxWnd42') {
-      const r = W.getWindowRect(c)
-      if (
-        r.left !== dlg.left ||
-        r.top !== dlg.top ||
-        r.right - r.left !== cw ||
-        r.bottom - r.top !== ch
-      ) {
-        W.setWindowPos(c, 0, 0, 0, cw, ch, W.SWP_NOZORDER | W.SWP_NOACTIVATE | W.SWP_SHOWWINDOW)
-        changed = true
-      }
-    }
-  }
-  return changed
+  if (!af) return null
+  const ar = W.getWindowRect(af)
+  const width = ar.right - ar.left
+  const height = ar.bottom - ar.top
+  if (width < 200 || height < 200) return null
+  return { relX: ar.left - wr.left, relY: ar.top - wr.top, width, height }
+}
+
+/**
+ * 把游戏窗口裁剪成只剩渲染区（SetWindowRgn 窗口区域，裁掉自带标题栏那条）：
+ *   - 顶层模式下游戏会在窗口顶部 26px 画自己的标题栏（复位/播放/商城/最小化/关闭…）
+ *   - 不去改游戏内部布局（之前强行改 AfxWnd42 尺寸导致坐标错位/闪烁/光标偏移），
+ *     而是用窗口区域把标题栏整条裁到可视范围之外；窗口区域同时作用于绘制与点击命中
+ */
+export function clipToView(gameHwnd: number, view: GameView): boolean {
+  const rgn = W.createRectRgn(view.relX, view.relY, view.relX + view.width, view.relY + view.height)
+  if (!rgn) return false
+  const ok = W.setWindowRgn(gameHwnd, rgn, true)
+  // SetWindowRgn 成功后 region 归系统所有，不能删；失败才释放
+  if (!ok) W.deleteObject(rgn)
+  return ok
 }
 
 export interface GameButtons {
@@ -304,29 +300,21 @@ export function toggleGameSizeWindow(gameHwnd: number, buttons: GameButtons): bo
   return clickGameButton(buttons, 'MAX')
 }
 
-/** 关闭游戏进程：先对主窗口 WM_CLOSE，等一会儿还在就强杀（PocketRPG 与启动器都处理） */
+/**
+ * 关闭游戏进程：直接结束（PocketRPG 与启动器）。
+ * 不走 WM_CLOSE —— 游戏收到关闭会弹它自己的「确认退出」窗口（出现在游戏窗口左上角附近），
+ * 而结束练习在先弹过我们自己的原生确认框了，这里的关闭是无条件执行的。
+ */
 export async function closeGameProcesses(): Promise<void> {
-  const gamePids = findGamePids()
-  for (const pid of gamePids) {
-    const hwnd = findGameWindow(pid)
-    if (hwnd) W.postMessage(hwnd, W.WM_CLOSE, 0, 0)
+  for (const pid of [...findGamePids(), ...findLauncherPids()]) {
+    try {
+      process.kill(pid)
+    } catch {
+      // 已退出
+    }
   }
   for (let i = 0; i < 15; i++) {
-    await sleep(120)
     if (findGamePids().length === 0) break
-  }
-  for (const pid of findGamePids()) {
-    try {
-      process.kill(pid)
-    } catch {
-      // 已退出
-    }
-  }
-  for (const pid of findLauncherPids()) {
-    try {
-      process.kill(pid)
-    } catch {
-      // 已退出
-    }
+    await sleep(100)
   }
 }
