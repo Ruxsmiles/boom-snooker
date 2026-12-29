@@ -39,21 +39,12 @@ const api: {
       ipcRenderer.send('practice:embed-rect', x, y, width, height),
     openGameSettings: (): Promise<void> => ipcRenderer.invoke('practice:game-settings'),
     toggleGameSize: (): Promise<void> => ipcRenderer.invoke('practice:toggle-size'),
+    requestStop: (): Promise<void> => ipcRenderer.invoke('practice:request-stop'),
     onState: (callback: (state: PracticeState) => void): (() => void) => {
       const handler = (_event: Electron.IpcRendererEvent, state: PracticeState): void =>
         callback(state)
       ipcRenderer.on('practice:state', handler)
       return () => ipcRenderer.removeListener('practice:state', handler)
-    },
-    onHotkey: (callback: (key: string) => void): (() => void) => {
-      const handler = (_event: Electron.IpcRendererEvent, key: string): void => callback(key)
-      ipcRenderer.on('practice:hotkey', handler)
-      return () => ipcRenderer.removeListener('practice:hotkey', handler)
-    },
-    onAskStop: (callback: () => void): (() => void) => {
-      const handler = (): void => callback()
-      ipcRenderer.on('practice:ask-stop', handler)
-      return () => ipcRenderer.removeListener('practice:ask-stop', handler)
     }
   },
   system: {

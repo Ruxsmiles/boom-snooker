@@ -2,12 +2,11 @@
 /**
  * 练习窗口页面（2026-12-30）
  *
- * 独立窗口（最大化、无边框、自带标题栏）。布局：中央 #game-area 是嵌进来的游戏窗口的占位区
- * （游戏窗口由主进程 SetParent 到这个矩形上，DOM 只负责量出它的位置报给主进程）；
+ * 独立窗口（最大化、无边框、自带标题栏）。布局：中央 #game-area 是游戏窗口的占位区
+ * （游戏窗口是主进程挂到本窗口名下的「归属顶层窗口」，按这里量出的矩形贴在屏幕对应位置）；
  * 右侧是规则模拟 / 撤销重做 / 历史 / 游戏按钮 / 状态日志面板；左下角是操作提示。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElMessageBox } from 'element-plus'
 import AppIcon from '@renderer/components/AppIcon.vue'
 import { usePracticeStore } from '@renderer/stores'
 import { GAME_SIZE_LABEL } from '@renderer/stores/practice'
@@ -31,8 +30,6 @@ const sideWidth = computed(() => {
 const gameAreaEl = ref<HTMLElement | null>(null)
 let resizeObserver: ResizeObserver | null = null
 let reportTimer = 0
-let offHotkey: (() => void) | null = null
-let offAskStop: (() => void) | null = null
 
 function reportRect(): void {
   const el = gameAreaEl.value
@@ -62,30 +59,7 @@ watch([gameCssW, gameCssH], async () => {
   scheduleReport()
 })
 
-/* 结束练习（按钮 / F10 / 标题栏关闭都走同一个确认） */
-let confirming = false
-async function confirmStop(): Promise<void> {
-  if (confirming) return
-  confirming = true
-  try {
-    await ElMessageBox.confirm(
-      '将停止规则模拟与返回上一杆，并关闭游戏。确定结束练习吗？',
-      '结束练习',
-      {
-        type: 'warning',
-        confirmButtonText: '结束练习',
-        cancelButtonText: '继续练习',
-        confirmButtonClass: 'el-button--danger'
-      }
-    )
-    await practice.stop()
-  } catch {
-    // 用户点了继续练习
-  } finally {
-    confirming = false
-  }
-}
-
+/* 结束练习：交给主进程弹原生确认框（网页弹层会被游戏窗口挡住） */
 function minimize(): void {
   window.api.windowControls.minimize()
 }
@@ -152,12 +126,6 @@ onMounted(() => {
   resizeObserver = new ResizeObserver(() => scheduleReport())
   if (gameAreaEl.value) resizeObserver.observe(gameAreaEl.value)
   scheduleReport()
-  offHotkey = window.api.practice.onHotkey((key) => {
-    if (key === 'F10') void confirmStop()
-  })
-  offAskStop = window.api.practice.onAskStop(() => {
-    void confirmStop()
-  })
 })
 
 onBeforeUnmount(() => {
@@ -165,10 +133,6 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   resizeObserver = null
   window.clearTimeout(reportTimer)
-  offHotkey?.()
-  offAskStop?.()
-  offHotkey = null
-  offAskStop = null
 })
 </script>
 
@@ -296,7 +260,9 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <button class="btn btn--danger" type="button" @click="confirmStop()">结束练习</button>
+          <button class="btn btn--danger" type="button" @click="practice.requestStop()">
+            结束练习
+          </button>
         </section>
 
         <section class="pcard pcard--logs">

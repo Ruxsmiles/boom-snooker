@@ -96,6 +96,11 @@ export const usePracticeStore = defineStore('practice', () => {
     await window.api.practice.toggleGameSize()
   }
 
+  /** 请求结束练习：主进程弹原生确认框（盖在游戏窗口之上），确认后自动收尾 */
+  async function requestStop(): Promise<void> {
+    await window.api.practice.requestStop()
+  }
+
   return {
     state,
     starting,
@@ -108,7 +113,8 @@ export const usePracticeStore = defineStore('practice', () => {
     setRule,
     embedRect,
     openGameSettings,
-    toggleGameSize
+    toggleGameSize,
+    requestStop
   }
 })
 

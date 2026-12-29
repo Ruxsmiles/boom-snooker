@@ -158,6 +158,11 @@ const GetClientRectFn = user32.func('bool __stdcall GetClientRect(uintptr hwnd, 
 const GetWindowRectFn = user32.func('bool __stdcall GetWindowRect(uintptr hwnd, _Out_ RECT *r)')
 const GetParentFn = user32.func('uintptr __stdcall GetParent(uintptr hwnd)')
 const GetAncestorFn = user32.func('uintptr __stdcall GetAncestor(uintptr hwnd, uint32_t flags)')
+const GetWindowFn = user32.func('uintptr __stdcall GetWindow(uintptr hwnd, uint32_t cmd)')
+const IsIconicFn = user32.func('bool __stdcall IsIconic(uintptr hwnd)')
+const ClientToScreenFn = user32.func(
+  'bool __stdcall ClientToScreen(uintptr hwnd, _Inout_ POINT *pt)'
+)
 const GetWindowLongPtrWFn = user32.func('intptr __stdcall GetWindowLongPtrW(uintptr hwnd, int idx)')
 const SetWindowLongPtrWFn = user32.func(
   'intptr __stdcall SetWindowLongPtrW(uintptr hwnd, int idx, intptr value)'
@@ -211,6 +216,8 @@ export const BM_CLICK = 0x00f5
 
 export const GWL_STYLE = -16
 export const GWL_EXSTYLE = -20
+/** SetWindowLongPtr 的 owner 句柄下标（给顶层窗口设置 owner 用，不改父子关系） */
+export const GWLP_HWNDPARENT = -8
 export const GW_OWNER = 4
 export const GA_ROOT = 2
 
@@ -240,6 +247,8 @@ export const SWP_FRAMECHANGED = 0x0020
 export const SWP_SHOWWINDOW = 0x0040
 
 export const SW_SHOW = 5
+export const SW_HIDE = 0
+export const SW_SHOWNOACTIVATE = 4
 
 export const WH_MOUSE_LL = 14
 export const WM_MOUSEWHEEL = 0x020a
@@ -416,6 +425,21 @@ export function getParent(hwnd: number): number {
 
 export function getAncestor(hwnd: number, flags: number): number {
   return GetAncestorFn(hwnd, flags)
+}
+
+export function getWindow(hwnd: number, cmd: number): number {
+  return GetWindowFn(hwnd, cmd)
+}
+
+export function isIconic(hwnd: number): boolean {
+  return Boolean(IsIconicFn(hwnd))
+}
+
+/** 把窗口客户区坐标 (x,y) 换算成屏幕坐标 */
+export function clientToScreen(hwnd: number, x: number, y: number): Point {
+  const pt: Point = { x, y }
+  ClientToScreenFn(hwnd, pt)
+  return pt
 }
 
 export function getWindowLongPtr(hwnd: number, index: number): number {

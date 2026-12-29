@@ -14,7 +14,7 @@
 - 点「开始练习」→ 弹出练习窗口（最大化、无边框、自带标题栏），自动以斯诺克模式启动内置 QQ2D 桌球并嵌入窗口中央（1024×738）；主窗口最小化，结束练习后恢复
 - 右侧面板：规则模拟开关（默认开、记住选择）、目标 / 剩余红球、撤销上一杆（F7 / 滚轮↑）、重做（F8 / 滚轮↓）、历史、游戏设置、切换大小窗口（大 1024×738 ↔ 小 800×600）、结束练习
 - 结束练习（面板按钮 / F10 / 练习窗口关闭按钮）会确认后停止辅助并关闭游戏
-- 实现：游戏引擎逻辑在 `src/main/practice/`（koffi FFI 读内存 + 规则状态机 + SetParent 嵌入）；打包版首次练习把 `resources/game` 复制到 `%APPDATA%\snooker\game` 再启动
+- 实现：游戏引擎逻辑在 `src/main/practice/`（koffi FFI 读内存 + 规则状态机 + 归属顶层窗口摆放）；打包版首次练习把 `resources/game` 复制到 `%APPDATA%\snooker\game` 再启动
 - 打包注意：`npm run build` 会先跑 `scripts/prepare-game.mjs` 把本机 QQ2D 目录（默认 `E:\防安全删除\QQ2D桌球单机版\QQ2Dzqdjb`，可用 `SNOOKER_GAME_SRC` 指定）复制到 `resources/game`（已 gitignore），再由 electron-builder `extraResources` 打进安装包
 
 ---

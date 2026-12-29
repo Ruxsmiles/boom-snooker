@@ -1,13 +1,14 @@
 /**
  * 练习模式主进程服务（2026-12-30）
  *
- * 一个“练习会话” = 练习窗口（独立 BrowserWindow，最大化、无边框、自带标题栏）+ 内嵌的游戏窗口。
- * 全部能力都在本进程里：启动游戏（自动选斯洛克）、嵌窗口、读内存/规则/撤销（PracticeEngine）、
+ * 一个“练习会话” = 练习窗口（独立 BrowserWindow，最大化、无边框、自带标题栏）+ 归属它的游戏窗口
+ * （owned window，顶层弹窗，贴在页面占位区上方）。
+ * 全部能力都在本进程里：启动游戏（自动选斯洛克）、挂窗口、读内存/规则/撤销（PracticeEngine）、
  * 游戏按钮转发（设置/大小窗口）、全局快捷键（F7/F8/F10）与滚轮钩子。
  *
  * 状态只有一份（getState()），变了就推给所有窗口；渲染层只画。
  */
-import { app, BrowserWindow, globalShortcut, ipcMain, screen } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen } from 'electron'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { is } from '@electron-toolkit/utils'
@@ -43,8 +44,10 @@ interface Session {
   launchStage: PracticeLaunchStage
   launchMessage: string
   error: string | null
-  /** 渲染层报上来的占位区左上角（物理像素） */
+  /** 渲染层报上来的占位区左上角（物理像素，相对练习窗口内容区左上角） */
   embedPos: { x: number; y: number } | null
+  /** 上次实际摆到屏幕上的位置/尺寸（避免每 tick 重复 SetWindowPos） */
+  gameScreenPos: { x: number; y: number; w: number; h: number } | null
   gameWidth: number
   gameHeight: number
   startTaskRunning: boolean
@@ -176,7 +179,7 @@ function broadcast(): void {
   }
 }
 
-/** 每 200ms 检查一遍：状态变了才推；顺便盯游戏窗口尺寸/存活 */
+/** 每 200ms 检查一遍：状态变了才推；顺便盯游戏窗口存活/尺寸、摆正画面、跟住练习窗口位置 */
 function tickState(s: Session): void {
   if (session !== s) return
   if (s.gameHwnd) {
@@ -187,6 +190,7 @@ function tickState(s: Session): void {
       s.gamePid = 0
       s.buttons = null
       s.engine.gameHwnd = 0
+      s.gameScreenPos = null
     } else if (s.embedded) {
       const size = W.getClientSize(s.gameHwnd)
       if (
@@ -194,16 +198,76 @@ function tickState(s: Session): void {
         size.height > 0 &&
         (size.width !== s.gameWidth || size.height !== s.gameHeight)
       ) {
-        // 游戏自己换了大小窗口（1024×738 ↔ 800×600）：更新状态，渲染层会改占位区并重新报位置
+        // 游戏自己换了大小窗口（1024×738 ↔ 800×600）：更新状态（渲染层会改占位区并重新报位置），按钮表重取
         s.gameWidth = size.width
         s.gameHeight = size.height
+        s.buttons = G.collectGameButtons(s.gameHwnd)
+        s.gameScreenPos = null
       }
+      // 自愈：游戏自带标题栏按钮/渲染区若被它自己画回来就再摆正；位置跟着占位区走
+      G.fitGameView(s.gameHwnd)
+      placeGame(s)
     }
   }
   const json = JSON.stringify(getState())
   if (json !== s.lastStateJson) {
     s.lastStateJson = json
     broadcast()
+  }
+}
+
+/** 把游戏窗口按占位区摆到屏幕上的对应位置（归属顶层窗口用屏幕坐标：宿主客户区原点 + 占位区偏移） */
+function placeGame(s: Session): void {
+  if (!s.embedded || !s.gameHwnd || !s.embedPos || !W.isWindow(s.gameHwnd)) return
+  // 练习窗口最小化时不动游戏窗口（归属窗口会被系统一起最小化，挪到 -32000 附近）
+  if (W.isIconic(s.hostHwnd)) return
+  const origin = W.clientToScreen(s.hostHwnd, 0, 0)
+  const x = origin.x + s.embedPos.x
+  const y = origin.y + s.embedPos.y
+  // 用实际矩形判断（不用缓存）：最小化/还原后窗口可能被系统挪走，必须拉回来
+  const r = W.getWindowRect(s.gameHwnd)
+  const mismatch =
+    r.left !== x ||
+    r.top !== y ||
+    r.right - r.left !== s.gameWidth ||
+    r.bottom - r.top !== s.gameHeight
+  if (!mismatch) {
+    s.gameScreenPos = { x, y, w: s.gameWidth, h: s.gameHeight }
+    return
+  }
+  if (W.isIconic(s.gameHwnd) || r.left <= -30000 || r.top <= -30000) {
+    // 随宿主一起被最小化了：先还原（不抢焦点），再摆位置
+    W.showWindow(s.gameHwnd, W.SW_SHOWNOACTIVATE)
+  }
+  G.positionGameWindow(s.gameHwnd, x, y, s.gameWidth, s.gameHeight)
+  s.gameScreenPos = { x, y, w: s.gameWidth, h: s.gameHeight }
+}
+
+let stopConfirming = false
+
+/**
+ * 弹出原生的「结束练习」确认框
+ * 原生对话框是独立顶层窗口，能盖在游戏窗口上面；网页里的弹层（ElMessageBox）会被归属游戏的顶层窗口挡住。
+ */
+async function requestStopConfirm(s: Session): Promise<void> {
+  if (stopConfirming || session !== s) return
+  stopConfirming = true
+  try {
+    const { response } = await dialog.showMessageBox(s.window, {
+      type: 'warning',
+      title: '结束练习',
+      message: '结束练习',
+      detail: '将停止规则模拟与返回上一杆，并关闭游戏。确定结束练习吗？',
+      buttons: ['结束练习', '继续练习'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true
+    })
+    if (response === 0 && session === s) await stopPractice()
+  } catch (error) {
+    mainLog.warn('practice', '确认框异常', error)
+  } finally {
+    stopConfirming = false
   }
 }
 
@@ -245,7 +309,7 @@ function createPracticeWindow(): BrowserWindow {
     if (main && !main.isDestroyed()) main.minimize()
   })
 
-  // 关闭练习窗口 = 请求结束练习（由渲染层确认后走 practice:stop；程序退出/主动 stop 时不拦）
+  // 关闭练习窗口 = 请求结束练习（弹原生确认框；程序退出/主动 stop 时不拦）
   win.on('close', (event) => {
     if (isQuitting()) return
     const s = session
@@ -253,8 +317,17 @@ function createPracticeWindow(): BrowserWindow {
     event.preventDefault()
     win.show()
     win.focus()
-    win.webContents.send('practice:ask-stop')
+    void requestStopConfirm(s)
   })
+
+  // 练习窗口被移动/缩放时，游戏窗口（归属顶层窗口，屏幕坐标）跟着占位区走
+  const followGame = (): void => {
+    const s = session
+    if (s && s.window === win) placeGame(s)
+  }
+  win.on('move', followGame)
+  win.on('resize', followGame)
+  win.on('restore', followGame)
 
   win.on('closed', () => {
     // 兜底：窗口被非正常销毁（不是 stopPractice 主动关的）
@@ -288,11 +361,11 @@ function registerShortcuts(s: Session): void {
     }
     if (
       !globalShortcut.register('F10', () => {
-        // 仅当练习窗口（含嵌入的游戏子窗口）在前台时响应
+        // 仅当练习窗口或游戏窗口在前台时响应
         if (session !== s) return
         const fg = W.getForegroundWindow()
-        if (fg === s.hostHwnd || W.getAncestor(fg, W.GA_ROOT) === s.hostHwnd) {
-          if (!s.window.isDestroyed()) s.window.webContents.send('practice:hotkey', 'F10')
+        if (fg === s.hostHwnd || fg === s.gameHwnd || W.getAncestor(fg, W.GA_ROOT) === s.hostHwnd) {
+          void requestStopConfirm(s)
         }
       })
     ) {
@@ -383,33 +456,31 @@ async function launchAndEmbed(s: Session): Promise<void> {
     s.gamePid = res.pid
     s.gameHwnd = res.hwnd
     s.engine.gameHwnd = res.hwnd
-
-    // 嵌之前让游戏窗口在前台：游戏被嵌入时会切成隐藏自带标题栏的整幅布局
-    await G.ensureGameForeground(res.hwnd)
-    if (session !== s) return
     if (!W.isWindow(res.hwnd)) throw new Error('游戏窗口已经关闭')
 
     const size = W.getClientSize(res.hwnd)
     s.gameWidth = size.width || GAME_BIG.width
     s.gameHeight = size.height || GAME_BIG.height
 
-    let x: number
-    let y: number
-    if (s.embedPos) {
-      x = s.embedPos.x
-      y = s.embedPos.y
-    } else {
-      // 渲染层还没来得及报占位区：先按宿主客户区居中摆
-      const host = W.getClientSize(s.hostHwnd)
-      x = Math.max(0, Math.round((host.width - s.gameWidth) / 2))
-      y = Math.max(0, Math.round((host.height - s.gameHeight) / 2))
-    }
-    const ok = G.embedGameWindow(res.hwnd, s.hostHwnd, x, y, s.gameWidth, s.gameHeight)
-    if (!ok) throw new Error('嵌入游戏窗口失败')
+    // 挂成练习窗口的归属顶层窗口（不是子窗口：光标/重绘/原生弹窗都正常）
+    if (!G.attachGameWindow(res.hwnd, s.hostHwnd)) throw new Error('没能把游戏窗口挂到练习窗口上')
     s.embedded = true
     s.buttons = G.collectGameButtons(res.hwnd)
+    s.gameScreenPos = null
+    if (s.embedPos) {
+      placeGame(s)
+    } else {
+      // 渲染层还没来得及报占位区：先按宿主客户区居中摆
+      const origin = W.clientToScreen(s.hostHwnd, 0, 0)
+      const host = W.getClientSize(s.hostHwnd)
+      const x = origin.x + Math.max(0, Math.round((host.width - s.gameWidth) / 2))
+      const y = origin.y + Math.max(0, Math.round((host.height - s.gameHeight) / 2))
+      G.positionGameWindow(res.hwnd, x, y, s.gameWidth, s.gameHeight)
+      s.gameScreenPos = { x, y, w: s.gameWidth, h: s.gameHeight }
+    }
+    // 藏掉游戏自带标题栏、把画面撑满整个窗口
+    G.fitGameView(res.hwnd)
     s.engine.addLog('游戏已嵌入练习窗口')
-    G.focusGameWindow(res.hwnd)
     s.launchStage = 'done'
     s.launchMessage = ''
   } catch (error) {
@@ -476,6 +547,7 @@ async function startPractice(): Promise<PracticeState> {
     launchMessage: '',
     error: null,
     embedPos: null,
+    gameScreenPos: null,
     gameWidth: GAME_BIG.width,
     gameHeight: GAME_BIG.height,
     startTaskRunning: false,
@@ -533,17 +605,18 @@ function onEmbedRect(x: number, y: number, width: number, height: number): void 
   if (![x, y, width, height].every((v) => typeof v === 'number' && Number.isFinite(v))) return
   const px = Math.round(x)
   const py = Math.round(y)
-  const changed = !s.embedPos || s.embedPos.x !== px || s.embedPos.y !== py
   s.embedPos = { x: px, y: py }
-  if (changed && s.embedded && s.gameHwnd && W.isWindow(s.gameHwnd)) {
-    G.positionGameWindow(s.gameHwnd, px, py, s.gameWidth, s.gameHeight)
-  }
+  placeGame(s)
 }
 
 export function initPractice(): void {
   ipcMain.handle('practice:get-state', () => getState())
   ipcMain.handle('practice:start', () => startPractice())
   ipcMain.handle('practice:stop', () => stopPractice())
+  ipcMain.handle('practice:request-stop', async () => {
+    const s = session
+    if (s) await requestStopConfirm(s)
+  })
   ipcMain.handle('practice:undo', () => {
     session?.engine.requestUndo()
   })

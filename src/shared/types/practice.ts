@@ -88,10 +88,8 @@ export interface PracticeApi {
   openGameSettings: () => Promise<void>
   /** 切换游戏大/小窗口（1024×738 ↔ 800×600） */
   toggleGameSize: () => Promise<void>
+  /** 请求结束练习：主进程弹原生确认框（能盖在游戏窗口上方），确认后走 stop */
+  requestStop: () => Promise<void>
   /** 主进程推状态快照 */
   onState: (callback: (state: PracticeState) => void) => () => void
-  /** 主进程告知按了 F10（结束练习的确认由渲染层弹） */
-  onHotkey: (callback: (key: string) => void) => () => void
-  /** 主进程请求确认结束练习（点了练习窗口的自定义关闭按钮） */
-  onAskStop: (callback: () => void) => () => void
 }

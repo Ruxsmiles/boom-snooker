@@ -196,60 +196,22 @@ export async function launchSnooker(gameDir: string, onStage: StageFn): Promise<
   return { ok: false, pid, message: '游戏进程已启动，但没等到游戏窗口' }
 }
 
-/** 让游戏窗口成为前台窗口（它在嵌入前是前台窗口时，嵌入后会切到干净的无内置标题栏布局） */
-export async function ensureGameForeground(gameHwnd: number): Promise<boolean> {
-  if (W.getForegroundWindow() === gameHwnd) return true
-  W.setForegroundWindow(gameHwnd)
-  await sleep(120)
-  if (W.getForegroundWindow() === gameHwnd) return true
-  // 再试一次（进程刚收到过输入时有效）
-  W.setForegroundWindow(gameHwnd)
-  await sleep(120)
-  return W.getForegroundWindow() === gameHwnd
+/**
+ * 把游戏窗口挂成宿主窗口的「归属窗口」（owned window，不是子窗口）：
+ *   - 游戏仍是顶层弹窗（不改样式），由它自己的线程拥有光标 → 游戏自带的抓手/瞄准圈光标正常
+ *   - 归属窗口永远在宿主之上、随宿主最小化/销毁、不进任务栏和 Alt+Tab
+ *   - 它是独立顶层窗口，网页内容重绘（悬停动画、状态更新）不会闪到它
+ *
+ * 历史：最早用 SetParent 改成子窗口（嵌入），踩了三个坑：游戏光标不生效、网页重绘把游戏窗口闪花、
+ * 页面上的确认框被游戏窗口盖住；2026-12-30 改为归属顶层窗口 + 原生确认框。
+ */
+export function attachGameWindow(gameHwnd: number, hostHwnd: number): boolean {
+  // GWLP_HWNDPARENT 对顶层窗口就是「owner」；不改父子关系
+  W.setWindowLongPtr(gameHwnd, W.GWLP_HWNDPARENT, hostHwnd)
+  return W.getWindow(gameHwnd, W.GW_OWNER) === hostHwnd
 }
 
-/** 把游戏窗口嵌进宿主窗口：去边框改子窗口样式 → SetParent → 摆到 (x,y,w,h) */
-export function embedGameWindow(
-  gameHwnd: number,
-  hostHwnd: number,
-  x: number,
-  y: number,
-  w: number,
-  h: number
-): boolean {
-  const style = W.getWindowLongPtr(gameHwnd, W.GWL_STYLE)
-  const exStyle = W.getWindowLongPtr(gameHwnd, W.GWL_EXSTYLE)
-  const strip =
-    (W.WS_POPUP |
-      W.WS_CAPTION |
-      W.WS_THICKFRAME |
-      W.WS_SYSMENU |
-      W.WS_MINIMIZEBOX |
-      W.WS_MAXIMIZEBOX |
-      W.WS_BORDER |
-      W.WS_DLGFRAME) >>>
-    0
-  const newStyle = ((style & ~strip) | W.WS_CHILD | W.WS_CLIPCHILDREN | W.WS_CLIPSIBLINGS | 0) >>> 0
-  const exStrip =
-    (W.WS_EX_APPWINDOW |
-      W.WS_EX_WINDOWEDGE |
-      W.WS_EX_CLIENTEDGE |
-      W.WS_EX_DLGMODALFRAME |
-      W.WS_EX_TOPMOST) >>>
-    0
-  const newExStyle = (exStyle & ~exStrip) >>> 0
-
-  // intptr 参数：超过 2^31 的值按有符号数传（koffi 会符号扩展到 64 位）
-  W.setWindowLongPtr(gameHwnd, W.GWL_STYLE, newStyle | 0)
-  W.setWindowLongPtr(gameHwnd, W.GWL_EXSTYLE, newExStyle | 0)
-  W.setParent(gameHwnd, hostHwnd)
-  const flags = W.SWP_FRAMECHANGED | W.SWP_SHOWWINDOW | W.SWP_NOACTIVATE
-  W.setWindowPos(gameHwnd, 0, x, y, w, h, flags)
-  W.showWindow(gameHwnd, W.SW_SHOW)
-  return W.getParent(gameHwnd) === hostHwnd
-}
-
-/** 只挪位置/尺寸（渲染层占位区变化时调用） */
+/** 按屏幕坐标把游戏窗口摆到 (x,y,w,h)（顶层窗口坐标是屏幕坐标） */
 export function positionGameWindow(
   gameHwnd: number,
   x: number,
@@ -257,16 +219,54 @@ export function positionGameWindow(
   w: number,
   h: number
 ): void {
-  W.setWindowPos(gameHwnd, 0, x, y, w, h, W.SWP_FRAMECHANGED | W.SWP_NOACTIVATE | W.SWP_SHOWWINDOW)
+  W.setWindowPos(gameHwnd, 0, x, y, w, h, W.SWP_NOACTIVATE | W.SWP_SHOWWINDOW)
 }
 
-/** 把键盘焦点给游戏窗口（跨进程要 AttachThreadInput；SetFocus 后游戏对话框会把焦点转给它自己的子控件） */
-export function focusGameWindow(gameHwnd: number): void {
-  const our = W.getCurrentThreadId()
-  const gameThread = W.getWindowThreadId(gameHwnd)
-  W.attachThreadInput(our, gameThread, true)
-  W.setFocus(gameHwnd)
-  W.attachThreadInput(our, gameThread, false)
+/** 游戏自带标题栏按钮都在这条顶栏里（像素，窗口坐标） */
+const TITLE_BAR_HEIGHT = 30
+
+/**
+ * 让游戏画面占满整个窗口（1024×738 / 800×600），并把游戏自带的标题栏按钮藏掉。
+ *   - 顶层模式下游戏会画出自己的 26px 标题栏（复位/播放/商城/最小化/关闭…），
+ *     并把渲染子窗口 AfxWnd42 压到 712 高
+ *   - 把顶行 Button 隐藏、把 AfxWnd42 撑到整个客户区 → 干净的整幅球桌
+ *   - 幂等：没事可做时只做几次 GetWindowRect 比较；由状态轮询定期调用做自愈
+ */
+export function fitGameView(gameHwnd: number): boolean {
+  if (!W.isWindow(gameHwnd)) return false
+  const size = W.getClientSize(gameHwnd)
+  const cw = size.width
+  const ch = size.height
+  if (cw < 200 || ch < 200) return false
+  const dlg = W.getWindowRect(gameHwnd)
+  let changed = false
+  const children: number[] = []
+  W.enumChildWindows(gameHwnd, (h) => {
+    if (W.getParent(h) === gameHwnd) children.push(h)
+    return true
+  })
+  for (const c of children) {
+    const cls = W.getClassName(c)
+    if (cls === 'Button') {
+      const r = W.getWindowRect(c)
+      if (r.top - dlg.top < TITLE_BAR_HEIGHT && W.isWindowVisible(c)) {
+        W.showWindow(c, W.SW_HIDE)
+        changed = true
+      }
+    } else if (cls === 'AfxWnd42') {
+      const r = W.getWindowRect(c)
+      if (
+        r.left !== dlg.left ||
+        r.top !== dlg.top ||
+        r.right - r.left !== cw ||
+        r.bottom - r.top !== ch
+      ) {
+        W.setWindowPos(c, 0, 0, 0, cw, ch, W.SWP_NOZORDER | W.SWP_NOACTIVATE | W.SWP_SHOWWINDOW)
+        changed = true
+      }
+    }
+  }
+  return changed
 }
 
 export interface GameButtons {
