@@ -657,6 +657,9 @@ export function initPractice(): void {
   ipcMain.handle('practice:redo', () => {
     session?.engine.requestRedo()
   })
+  ipcMain.handle('practice:reset', () => {
+    session?.engine.requestReset()
+  })
   ipcMain.handle('practice:set-rule', (_event, enabled: boolean) => {
     const value = Boolean(enabled)
     const prefs = getPreferences()

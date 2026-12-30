@@ -79,6 +79,10 @@ export const usePracticeStore = defineStore('practice', () => {
     await window.api.practice.redo()
   }
 
+  async function reset(): Promise<void> {
+    await window.api.practice.reset()
+  }
+
   async function setRule(enabled: boolean): Promise<void> {
     state.value = await window.api.practice.setRule(enabled)
   }
@@ -110,6 +114,7 @@ export const usePracticeStore = defineStore('practice', () => {
     stop,
     undo,
     redo,
+    reset,
     setRule,
     embedRect,
     openGameSettings,

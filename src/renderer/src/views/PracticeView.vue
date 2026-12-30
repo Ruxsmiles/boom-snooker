@@ -81,8 +81,9 @@ function onRuleChange(value: string | number | boolean): void {
         <ul class="tips">
           <li>点「开始练习」会弹出练习窗口（最大化）并直接以斯诺克模式启动游戏。</li>
           <li>
-            练习窗口右侧面板：规则目标 / 剩余红球、撤销上一杆、重做、历史、游戏设置、
-            切换大小窗口（当前 {{ GAME_SIZE_LABEL(s.gameWidth) }}）。
+            练习窗口顶部控制区：当前击打目标球（实体球）、规则模拟开关、撤销上一杆 /
+            重做、游戏设置、 切换大小窗口（当前
+            {{ GAME_SIZE_LABEL(s.gameWidth) }}）、重置球局、结束练习；右侧是历史记录与状态/日志。
           </li>
           <li>
             快捷键：<b>F7</b> / 滚轮↑ 撤销上一杆，<b>F8</b> / 滚轮↓ 重做，<b>F10</b> 结束练习；

@@ -81,6 +81,8 @@ export interface PracticeApi {
   stop: () => Promise<PracticeState>
   undo: () => Promise<void>
   redo: () => Promise<void>
+  /** 一键重置球局：恢复开局摆球并清空撤销/重做记录（球滚动中会等停稳后生效） */
+  reset: () => Promise<void>
   setRule: (enabled: boolean) => Promise<PracticeState>
   /** 练习窗口把 #game-area 占位矩形（物理像素，相对窗口内容）报给主进程 */
   embedRect: (x: number, y: number, width: number, height: number) => void

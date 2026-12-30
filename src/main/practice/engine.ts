@@ -114,6 +114,10 @@ export class PracticeEngine {
 
   private reqUndo = 0
   private reqRedo = 0
+  private reqReset = 0
+  /** 标准开局摆球时的整桌快照（一键重置球局用） */
+  private initialSnap: Buffer | null = null
+  private initialPhase = 0
 
   private prevBlock: Buffer | null = null
   private idleSnap: Buffer | null = null
@@ -176,6 +180,10 @@ export class PracticeEngine {
 
   requestRedo(): void {
     this.reqRedo += 1
+  }
+
+  requestReset(): void {
+    this.reqReset += 1
   }
 
   get ruleEnabledValue(): boolean {
@@ -316,6 +324,8 @@ export class PracticeEngine {
     this.tableFoundMs = this.now()
     this.prevBlock = null
     this.idleSnap = null
+    this.initialSnap = null
+    this.initialPhase = 0
     this.episodeStartSnap = null
     this.episodeStartBlock = null
     this.inEpisode = false
@@ -387,6 +397,13 @@ export class PracticeEngine {
     const curCx = curPos.x
     const curCy = curPos.y
     const curPhase = this.readPhaseFlag()
+
+    // 开局快照：不能取“球桌对象刚创建”的那一帧（球还没摆上去），
+    // 等看到标准开局摆球（15 红 + 6 彩球都在各自点位）时再记
+    if (this.initialSnap === null && this.looksLikeOpeningRack(buf)) {
+      this.initialSnap = Buffer.from(buf)
+      this.initialPhase = curPhase
+    }
 
     if (this.ruleRecompute && this.prevBlock) {
       this.ruleRecompute = false
@@ -489,15 +506,18 @@ export class PracticeEngine {
     if (!this.inEpisode && now - this.lastChangeMs >= STABLE_MS) {
       const u = this.reqUndo
       const r = this.reqRedo
+      const z = this.reqReset
       this.reqUndo = 0
       this.reqRedo = 0
+      this.reqReset = 0
       for (let i = 0; i < u; i++) {
         if (!this.applyUndo()) break
       }
       for (let i = 0; i < r; i++) {
         if (!this.applyRedo()) break
       }
-      if (u > 0 || r > 0) this.setIdleStatus()
+      if (z > 0) this.applyReset()
+      if (u > 0 || r > 0 || z > 0) this.setIdleStatus()
     }
   }
 
@@ -567,6 +587,26 @@ export class PracticeEngine {
     return true
   }
 
+  /** 一键重置球局：写回开局快照、清空撤销/重做；成功返回 true */
+  private applyReset(): boolean {
+    const snap = this.initialSnap
+    if (!snap || !this.tableAddr) {
+      this.addLog('重置球局失败：还没有记录到开局球局')
+      return false
+    }
+    if (!this.writeMem(this.tableAddr, snap, TABLE_SIZE)) {
+      this.addLog('重置球局失败：写入内存失败')
+      return false
+    }
+    this.writePhaseFlag(this.initialPhase)
+    this.undoStack = []
+    this.redoStack = []
+    this.shotSerial = 0
+    this.applyWrittenState(snap, this.initialPhase, null)
+    this.addLog('已重置球局')
+    return true
+  }
+
   private applyWrittenState(snap: Buffer, phase: number, rule: RuleState | null): void {
     const block = Buffer.from(snap.subarray(BALL_OFF, BALL_OFF + BALL_BLOCK))
     this.prevBlock = block
@@ -578,6 +618,18 @@ export class PracticeEngine {
     this.inEpisode = false
     this.lastChangeMs = this.now()
     this.updateRuleText(snap)
+  }
+
+  /** 是否是标准斯诺克开局摆球（6 颗彩球都在各自点位、15 颗红球都在台上） */
+  private looksLikeOpeningRack(buf: Buffer): boolean {
+    for (let i = 1; i <= 6; i++) {
+      if (!ballInPlay(buf, i)) return false
+      const o = BALL_OFF + i * BALL_STRIDE
+      const x = buf.readFloatLE(o + 4)
+      const y = buf.readFloatLE(o + 8)
+      if (Math.abs(x - SPOT_X[i]) > 0.02 || Math.abs(y - SPOT_Y[i]) > 0.02) return false
+    }
+    return countReds(buf) === 15
   }
 
   /* ────────────────────────── 斯诺克规则模拟 ────────────────────────── */

@@ -33,6 +33,7 @@ const api: {
     stop: (): Promise<PracticeState> => ipcRenderer.invoke('practice:stop'),
     undo: (): Promise<void> => ipcRenderer.invoke('practice:undo'),
     redo: (): Promise<void> => ipcRenderer.invoke('practice:redo'),
+    reset: (): Promise<void> => ipcRenderer.invoke('practice:reset'),
     setRule: (enabled: boolean): Promise<PracticeState> =>
       ipcRenderer.invoke('practice:set-rule', enabled),
     embedRect: (x: number, y: number, width: number, height: number): void =>

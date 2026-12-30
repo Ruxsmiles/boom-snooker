@@ -2,6 +2,9 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import AppIcon from '@renderer/components/AppIcon.vue'
 
+/** 练习窗口固定最大化，不需要最大化按钮 */
+withDefaults(defineProps<{ showMaximize?: boolean }>(), { showMaximize: true })
+
 const { minimize, toggleMaximize, close, isMaximized: queryMaximized } = window.api.windowControls
 
 const isMaximized = ref(false)
@@ -27,6 +30,7 @@ onBeforeUnmount(() => {
     </button>
 
     <button
+      v-if="showMaximize"
       class="ctl"
       type="button"
       :aria-label="isMaximized ? '还原' : '最大化'"
