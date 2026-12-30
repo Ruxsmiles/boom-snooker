@@ -40,6 +40,13 @@ export const router = createRouter({
       meta: { title: '斯诺克练习' }
     },
     {
+      // 游戏画面上的透明覆盖层（幽灵球/轨迹/角度；独立透明窗口）
+      path: '/practice-overlay',
+      name: 'practice-overlay',
+      component: () => import('@renderer/views/PracticeOverlayView.vue'),
+      meta: { title: '练习覆盖层' }
+    },
+    {
       path: '/',
       component: MainLayout,
       children: [

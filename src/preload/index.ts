@@ -6,7 +6,14 @@ import type { LogApi, LogLevel } from '@shared/types/log'
 import type { CacheFileInfo, LocalStoreApi } from '@shared/types/storage'
 import type { AppPreferences, AutoStartState, SystemApi } from '@shared/types/system'
 import type { MediaApi, MediaCacheStats, PrefetchProgress } from '@shared/types/media'
-import type { PracticeApi, PracticeState } from '@shared/types/practice'
+import type {
+  PracticeActionResult,
+  PracticeAdvancedPatch,
+  PracticeApi,
+  PracticeOverlayState,
+  PracticeOverlayUpdate,
+  PracticeState
+} from '@shared/types/practice'
 import type { ThemeApi, ThemeMode, ThemeState } from '@shared/types/theme'
 import type { UpdateState, UpdaterApi } from '@shared/types/update'
 import type { WindowControls } from '@shared/types/window'
@@ -41,6 +48,27 @@ const api: {
     openGameSettings: (): Promise<void> => ipcRenderer.invoke('practice:game-settings'),
     toggleGameSize: (): Promise<void> => ipcRenderer.invoke('practice:toggle-size'),
     requestStop: (): Promise<void> => ipcRenderer.invoke('practice:request-stop'),
+    setAdvanced: (patch: PracticeAdvancedPatch): Promise<PracticeState> =>
+      ipcRenderer.invoke('practice:advanced-set', patch),
+    clearTrajectories: (): Promise<PracticeState> =>
+      ipcRenderer.invoke('practice:clear-trajectories'),
+    loadLayout: (id: string): Promise<PracticeActionResult> =>
+      ipcRenderer.invoke('practice:layout-load', id),
+    saveLayout: (name: string): Promise<PracticeActionResult> =>
+      ipcRenderer.invoke('practice:layout-save', name),
+    renameLayout: (id: string, name: string): Promise<PracticeActionResult> =>
+      ipcRenderer.invoke('practice:layout-rename', id, name),
+    deleteLayout: (id: string): Promise<PracticeActionResult> =>
+      ipcRenderer.invoke('practice:layout-delete', id),
+    setAngleHotkey: (accelerator: string): Promise<PracticeActionResult> =>
+      ipcRenderer.invoke('practice:angle-hotkey', accelerator),
+    overlayState: (): Promise<PracticeOverlayState> => ipcRenderer.invoke('practice:overlay-state'),
+    onOverlay: (callback: (update: PracticeOverlayUpdate) => void): (() => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, update: PracticeOverlayUpdate): void =>
+        callback(update)
+      ipcRenderer.on('practice:overlay', handler)
+      return () => ipcRenderer.removeListener('practice:overlay', handler)
+    },
     onState: (callback: (state: PracticeState) => void): (() => void) => {
       const handler = (_event: Electron.IpcRendererEvent, state: PracticeState): void =>
         callback(state)

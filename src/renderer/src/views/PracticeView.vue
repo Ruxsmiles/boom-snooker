@@ -11,6 +11,12 @@ import { GAME_SIZE_LABEL } from '@renderer/stores/practice'
 
 const practice = usePracticeStore()
 const s = computed(() => practice.state)
+const advActive = computed(
+  () =>
+    s.value.advanced.placeMode ||
+    s.value.advanced.trajectoryEnabled ||
+    s.value.advanced.angleEnabled
+)
 
 async function onStart(): Promise<void> {
   try {
@@ -72,7 +78,7 @@ function onRuleChange(value: string | number | boolean): void {
               顺序打彩球，打错也会复位。默认开启，关掉后会记住。
             </p>
           </div>
-          <el-switch :model-value="s.ruleEnabled" @change="onRuleChange" />
+          <el-switch :model-value="s.ruleEnabled" :disabled="advActive" @change="onRuleChange" />
         </div>
       </article>
 
@@ -86,6 +92,14 @@ function onRuleChange(value: string | number | boolean): void {
             当前击打目标球（实体球）；按钮行靠右（撤销/重做 +
             游戏设置/切换大小窗口/重置球局三个图标按钮）；
             右侧历史记录与状态/日志上下平分、默认展开。
+          </li>
+          <li>
+            底部「球局 / 轨迹 /
+            角度」高级功能卡：球局（自由摆球、内置预设、保存/改名/删除自定义球局）、
+            轨迹（母球/目标球轨迹开关、每杆颜色与母球颜色、最多保留 6
+            杆、手动清除）、角度（自定义快捷键， 默认
+            F9，在球桌内按快捷键记录起始线后移动光标实时显示 0–180°
+            夹角）。开启任一高级功能会自动关闭规则模拟。
           </li>
           <li>
             快捷键：<b>F7</b> / 滚轮↑ 撤销上一杆，<b>F8</b> / 滚轮↓ 重做，<b>F10</b> 结束练习；

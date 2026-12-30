@@ -6,7 +6,13 @@
  */
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { GAME_BIG, GAME_SMALL, type PracticeState } from '@shared/types/practice'
+import {
+  GAME_BIG,
+  GAME_SMALL,
+  type PracticeActionResult,
+  type PracticeAdvancedPatch,
+  type PracticeState
+} from '@shared/types/practice'
 
 const INITIAL: PracticeState = {
   active: false,
@@ -26,7 +32,21 @@ const INITIAL: PracticeState = {
   gameHeight: GAME_BIG.height,
   launchStage: 'idle',
   launchMessage: '',
-  error: null
+  error: null,
+  advanced: {
+    placeMode: false,
+    trajectoryEnabled: false,
+    recordCue: true,
+    recordTarget: true,
+    shotColor: '#ffd54f',
+    cueColor: '#40c4ff',
+    trajectoryCount: 0,
+    angleEnabled: false,
+    angleStartSet: false,
+    angleHotkey: 'F9',
+    angleHotkeyError: null
+  },
+  layouts: []
 }
 
 export const usePracticeStore = defineStore('practice', () => {
@@ -105,6 +125,44 @@ export const usePracticeStore = defineStore('practice', () => {
     await window.api.practice.requestStop()
   }
 
+  async function setAdvanced(patch: PracticeAdvancedPatch): Promise<void> {
+    state.value = await window.api.practice.setAdvanced(patch)
+  }
+
+  async function clearTrajectories(): Promise<void> {
+    state.value = await window.api.practice.clearTrajectories()
+  }
+
+  async function loadLayout(id: string): Promise<PracticeActionResult> {
+    const res = await window.api.practice.loadLayout(id)
+    state.value = await window.api.practice.state()
+    return res
+  }
+
+  async function saveLayout(name: string): Promise<PracticeActionResult> {
+    const res = await window.api.practice.saveLayout(name)
+    state.value = await window.api.practice.state()
+    return res
+  }
+
+  async function renameLayout(id: string, name: string): Promise<PracticeActionResult> {
+    const res = await window.api.practice.renameLayout(id, name)
+    state.value = await window.api.practice.state()
+    return res
+  }
+
+  async function deleteLayout(id: string): Promise<PracticeActionResult> {
+    const res = await window.api.practice.deleteLayout(id)
+    state.value = await window.api.practice.state()
+    return res
+  }
+
+  async function setAngleHotkey(accelerator: string): Promise<PracticeActionResult> {
+    const res = await window.api.practice.setAngleHotkey(accelerator)
+    state.value = await window.api.practice.state()
+    return res
+  }
+
   return {
     state,
     starting,
@@ -119,7 +177,14 @@ export const usePracticeStore = defineStore('practice', () => {
     embedRect,
     openGameSettings,
     toggleGameSize,
-    requestStop
+    requestStop,
+    setAdvanced,
+    clearTrajectories,
+    loadLayout,
+    saveLayout,
+    renameLayout,
+    deleteLayout,
+    setAngleHotkey
   }
 })
 

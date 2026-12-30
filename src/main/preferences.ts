@@ -46,7 +46,14 @@ const DEFAULTS: AppPreferences = {
     poemCategories: []
   },
   // 练习模式：规则模拟默认开（用户可关，关了就记住）
-  practice: { ruleEnabled: true }
+  practice: {
+    ruleEnabled: true,
+    recordCue: true,
+    recordTarget: true,
+    shotColor: '#ffd54f',
+    cueColor: '#40c4ff',
+    angleHotkey: 'F9'
+  }
 }
 
 const FILE_NAME = 'app-settings.json'
@@ -62,12 +69,26 @@ function clone(value: AppPreferences): AppPreferences {
   }
 }
 
+function isHexColor(value: unknown): value is string {
+  return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)
+}
+
 /** 练习偏好：字段逐项校验，坏值回退（老版本 preferences 文件里没有这一段 → 走默认） */
 function normalizePractice(raw: unknown, fallback: PracticePreferences): PracticePreferences {
   if (typeof raw !== 'object' || raw === null) return { ...fallback }
   const value = raw as Partial<PracticePreferences>
+  const hotkey =
+    typeof value.angleHotkey === 'string' && value.angleHotkey.trim().length > 0
+      ? value.angleHotkey.trim().slice(0, 60)
+      : fallback.angleHotkey
   return {
-    ruleEnabled: typeof value.ruleEnabled === 'boolean' ? value.ruleEnabled : fallback.ruleEnabled
+    ruleEnabled: typeof value.ruleEnabled === 'boolean' ? value.ruleEnabled : fallback.ruleEnabled,
+    recordCue: typeof value.recordCue === 'boolean' ? value.recordCue : fallback.recordCue,
+    recordTarget:
+      typeof value.recordTarget === 'boolean' ? value.recordTarget : fallback.recordTarget,
+    shotColor: isHexColor(value.shotColor) ? value.shotColor : fallback.shotColor,
+    cueColor: isHexColor(value.cueColor) ? value.cueColor : fallback.cueColor,
+    angleHotkey: hotkey
   }
 }
 

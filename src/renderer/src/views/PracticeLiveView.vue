@@ -5,13 +5,14 @@
  * 三列网格：左右两列等宽；中间列宽 = 当前游戏画面宽度（大 1024 / 小 800）。
  * 标题栏横跨中、右两列；游戏窗口（以及它上、下的两张卡片）在整个窗口水平居中。
  *   - 左列：数据面板占位（全高）
- *   - 中列：游戏控制卡（左上规则模拟开关；右上球杆动画 + 实体球；按钮行靠右）→ 游戏占位 → 底部占位
+ *   - 中列：游戏控制卡（左上规则模拟开关；右上球杆动画 + 实体球；按钮行靠右）→ 游戏占位 → 底部高级功能卡片（球局/轨迹/角度）
  *   - 右列：历史记录 / 状态与日志，上下平分高度，默认都展开
  * #game-area 仍是游戏窗口的占位区：量出 DOM 矩形×dpr 报给主进程，游戏窗口是主进程挂到本窗口名下的
  * 归属顶层窗口，贴着占位区显示。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import type { PracticeAdvancedPatch } from '@shared/types/practice'
 import AppIcon from '@renderer/components/AppIcon.vue'
 import WindowControls from '@renderer/components/layout/WindowControls.vue'
 import { iconSize, type IconName } from '@renderer/icons'
@@ -68,6 +69,257 @@ const targetView = computed<TargetView>(() => {
 function onRuleChange(value: string | number | boolean): void {
   void practice.setRule(Boolean(value))
 }
+
+/* ────────────────────────── 底部卡片：高级功能（球局 / 轨迹 / 角度） ────────────────────────── */
+
+type AdvTab = 'layout' | 'trajectory' | 'angle'
+const advTab = ref<AdvTab>('layout')
+const advActive = computed(
+  () =>
+    s.value.advanced.placeMode ||
+    s.value.advanced.trajectoryEnabled ||
+    s.value.advanced.angleEnabled
+)
+
+const selectedLayoutId = ref('')
+const selectedLayout = computed(
+  () => s.value.layouts.find((l) => l.id === selectedLayoutId.value) ?? null
+)
+watch(
+  () => s.value.layouts.map((l) => l.id).join('|'),
+  () => {
+    if (!s.value.layouts.some((l) => l.id === selectedLayoutId.value)) {
+      selectedLayoutId.value = s.value.layouts[0]?.id ?? ''
+    }
+  },
+  { immediate: true }
+)
+
+const layoutEdit = ref<null | { mode: 'save' | 'rename' | 'delete'; name: string }>(null)
+const layoutInputEl = ref<HTMLInputElement | null>(null)
+
+const advMessage = ref<{ kind: 'ok' | 'err'; text: string } | null>(null)
+let advMsgTimer = 0
+function showAdvMessage(kind: 'ok' | 'err', text: string): void {
+  advMessage.value = { kind, text }
+  window.clearTimeout(advMsgTimer)
+  advMsgTimer = window.setTimeout(() => {
+    advMessage.value = null
+  }, 3500)
+}
+
+const advTip = computed(() => {
+  if (advMessage.value) return advMessage.value.text
+  const a = s.value.advanced
+  if (advTab.value === 'layout') {
+    if (a.placeMode) return '点击球选中 → 点击落点放下；右键取消选中/退出'
+    return '选择球局后点加载；开启自由摆球可手动移动任意球'
+  }
+  if (advTab.value === 'trajectory') {
+    return `每杆颜色用于目标球，母球颜色单独设置；保留最近 6 杆（已有 ${a.trajectoryCount} 杆）`
+  }
+  if (a.angleHotkeyError) return a.angleHotkeyError
+  return a.angleEnabled
+    ? `光标在球桌内按 ${a.angleHotkey} 记录起始线，移动光标显示夹角`
+    : '开启后在球桌内按快捷键记录起始线，移动光标实时显示夹角'
+})
+
+function onAdvancedToggle(
+  key: 'placeMode' | 'trajectoryEnabled' | 'angleEnabled',
+  value: string | number | boolean
+): void {
+  void practice.setAdvanced({ [key]: Boolean(value) } as PracticeAdvancedPatch)
+}
+
+function onRecordToggle(key: 'recordCue' | 'recordTarget', event: Event): void {
+  const checked = (event.target as HTMLInputElement).checked
+  void practice.setAdvanced({ [key]: checked })
+}
+
+function onColorChange(key: 'shotColor' | 'cueColor', event: Event): void {
+  const value = (event.target as HTMLInputElement).value
+  if (/^#[0-9a-fA-F]{6}$/.test(value)) void practice.setAdvanced({ [key]: value })
+}
+
+function onClearTrajectories(): void {
+  void practice.clearTrajectories()
+  showAdvMessage('ok', '已清除全部轨迹')
+}
+
+function stepLayout(delta: number): void {
+  const list = s.value.layouts
+  if (list.length === 0) return
+  const idx = list.findIndex((l) => l.id === selectedLayoutId.value)
+  const next = list[(idx + delta + list.length) % list.length]
+  if (next) selectedLayoutId.value = next.id
+}
+
+async function onLoadLayout(): Promise<void> {
+  const target = selectedLayout.value
+  if (!target) return
+  const res = await practice.loadLayout(target.id)
+  if (res.ok) showAdvMessage('ok', `已加载球局「${target.name}」`)
+  else showAdvMessage('err', res.message || '加载球局失败')
+}
+
+function focusLayoutInput(): void {
+  void nextTick(() => {
+    layoutInputEl.value?.focus()
+    layoutInputEl.value?.select()
+  })
+}
+
+function openSaveLayout(): void {
+  const customCount = s.value.layouts.filter((l) => !l.builtin).length
+  layoutEdit.value = { mode: 'save', name: `球局 ${customCount + 1}` }
+  focusLayoutInput()
+}
+
+function openRenameLayout(): void {
+  if (!selectedLayout.value || selectedLayout.value.builtin) return
+  layoutEdit.value = { mode: 'rename', name: selectedLayout.value.name }
+  focusLayoutInput()
+}
+
+function openDeleteLayout(): void {
+  if (!selectedLayout.value || selectedLayout.value.builtin) return
+  layoutEdit.value = { mode: 'delete', name: selectedLayout.value.name }
+}
+
+async function confirmLayoutEdit(): Promise<void> {
+  const edit = layoutEdit.value
+  if (!edit) return
+  if (edit.mode === 'delete') {
+    const target = selectedLayout.value
+    if (!target) {
+      layoutEdit.value = null
+      return
+    }
+    const res = await practice.deleteLayout(target.id)
+    layoutEdit.value = null
+    if (!res.ok) {
+      showAdvMessage('err', res.message || '删除失败')
+    } else {
+      selectedLayoutId.value = s.value.layouts[0]?.id ?? ''
+      showAdvMessage('ok', `已删除球局「${target.name}」`)
+    }
+    return
+  }
+  const name = edit.name.trim()
+  if (!name) {
+    showAdvMessage('err', '球局名称不能为空')
+    return
+  }
+  if (edit.mode === 'save') {
+    const res = await practice.saveLayout(name)
+    if (!res.ok) {
+      showAdvMessage('err', res.message || '保存失败')
+      return
+    }
+    layoutEdit.value = null
+    if (res.id) selectedLayoutId.value = res.id
+    showAdvMessage('ok', `已保存球局「${name}」`)
+    return
+  }
+  const target = selectedLayout.value
+  if (!target) {
+    layoutEdit.value = null
+    return
+  }
+  const res = await practice.renameLayout(target.id, name)
+  if (!res.ok) {
+    showAdvMessage('err', res.message || '改名失败')
+    return
+  }
+  layoutEdit.value = null
+  showAdvMessage('ok', `已改名为「${name}」`)
+}
+
+/* ────────────────────────── 角度测量快捷键捕获 ────────────────────────── */
+
+const angleCapturing = ref(false)
+
+function startCaptureHotkey(): void {
+  advMessage.value = null
+  angleCapturing.value = true
+}
+
+function stopCaptureHotkey(): void {
+  angleCapturing.value = false
+}
+
+function buildAccelerator(e: KeyboardEvent): string | null {
+  const key = e.key
+  const parts: string[] = []
+  if (e.ctrlKey) parts.push('Control')
+  if (e.altKey) parts.push('Alt')
+  if (e.shiftKey) parts.push('Shift')
+  if (e.metaKey) parts.push('Super')
+  let name: string
+  if (/^F([1-9]|1[0-9]|2[0-4])$/.test(key)) {
+    name = key.toUpperCase()
+  } else if (key === ' ' || key === 'Spacebar') {
+    name = 'Space'
+  } else if (key.length === 1) {
+    if (/[a-zA-Z]/.test(key)) name = key.toUpperCase()
+    else if (/[0-9]/.test(key)) name = key
+    else return null
+  } else if (
+    [
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight',
+      'Home',
+      'End',
+      'PageUp',
+      'PageDown',
+      'Insert',
+      'Delete',
+      'Tab',
+      'Enter',
+      'Backspace'
+    ].includes(key)
+  ) {
+    name = key
+  } else {
+    return null
+  }
+  if (!name) return null
+  if (parts.length === 0 && name.length === 1) return null
+  parts.push(name)
+  return parts.join('+')
+}
+
+async function onCaptureKeydown(e: KeyboardEvent): Promise<void> {
+  if (!angleCapturing.value) return
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    e.stopPropagation()
+    angleCapturing.value = false
+    return
+  }
+  if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return
+  e.preventDefault()
+  e.stopPropagation()
+  const accel = buildAccelerator(e)
+  if (!accel) {
+    showAdvMessage('err', '请按 F1–F12，或带 Ctrl/Alt/Shift 的组合键')
+    return
+  }
+  const res = await practice.setAngleHotkey(accel)
+  if (res.ok) {
+    angleCapturing.value = false
+    showAdvMessage('ok', `快捷键已改为 ${accel}`)
+  } else {
+    showAdvMessage('err', res.message || '快捷键设置失败')
+  }
+}
+
+watch(angleCapturing, (on) => {
+  if (on) window.addEventListener('keydown', onCaptureKeydown, true)
+  else window.removeEventListener('keydown', onCaptureKeydown, true)
+})
 
 /* ────────────────────────── 占位区量尺寸报给主进程 ────────────────────────── */
 
@@ -184,6 +436,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onViewportResize)
+  window.removeEventListener('keydown', onCaptureKeydown, true)
+  window.clearTimeout(advMsgTimer)
   resizeObserver?.disconnect()
   resizeObserver = null
   centerEl.value?.removeEventListener('scroll', scheduleReport)
@@ -228,9 +482,9 @@ onBeforeUnmount(() => {
     <main ref="centerEl" class="live__center">
       <section class="ctrl card">
         <div class="ctrl__row ctrl__row--top">
-          <div class="rule-switch">
+          <div class="rule-switch" :title="advActive ? '高级功能开启中，规则模拟已关闭' : ''">
             <span class="rule-switch__label">规则模拟</span>
-            <el-switch :model-value="s.ruleEnabled" @change="onRuleChange" />
+            <el-switch :model-value="s.ruleEnabled" :disabled="advActive" @change="onRuleChange" />
           </div>
           <div class="target" :aria-label="targetView.label" aria-live="polite">
             <svg class="cue" viewBox="0 0 120 16" aria-hidden="true">
@@ -364,8 +618,204 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <section class="live__bottom card">
-        <span class="live__bottom-text">预留区域 · 这里我还没想好实现什么，先占位</span>
+      <section class="adv card">
+        <div class="adv__bar">
+          <div class="adv__tabs" role="tablist">
+            <button
+              class="adv__tab"
+              :class="{ 'is-active': advTab === 'layout' }"
+              type="button"
+              @click="advTab = 'layout'"
+            >
+              球局
+            </button>
+            <button
+              class="adv__tab"
+              :class="{ 'is-active': advTab === 'trajectory' }"
+              type="button"
+              @click="advTab = 'trajectory'"
+            >
+              轨迹
+            </button>
+            <button
+              class="adv__tab"
+              :class="{ 'is-active': advTab === 'angle' }"
+              type="button"
+              @click="advTab = 'angle'"
+            >
+              角度
+            </button>
+          </div>
+          <span class="adv__tip" :class="{ 'is-err': advMessage?.kind === 'err' }">
+            {{ advTip }}
+          </span>
+        </div>
+
+        <div class="adv__body">
+          <template v-if="advTab === 'layout'">
+            <template v-if="layoutEdit">
+              <template v-if="layoutEdit.mode === 'delete'">
+                <span class="adv__label">删除球局「{{ selectedLayout?.name }}」？</span>
+                <button class="adv-btn adv-btn--danger" type="button" @click="confirmLayoutEdit">
+                  删除
+                </button>
+                <button class="adv-btn" type="button" @click="layoutEdit = null">取消</button>
+              </template>
+              <template v-else>
+                <span class="adv__label">
+                  {{ layoutEdit.mode === 'save' ? '保存当前球局为：' : '重命名为：' }}
+                </span>
+                <input
+                  ref="layoutInputEl"
+                  v-model="layoutEdit.name"
+                  class="adv__input"
+                  maxlength="24"
+                  @keydown.enter.prevent="confirmLayoutEdit"
+                  @keydown.esc.stop="layoutEdit = null"
+                />
+                <button class="adv-btn adv-btn--primary" type="button" @click="confirmLayoutEdit">
+                  确定
+                </button>
+                <button class="adv-btn" type="button" @click="layoutEdit = null">取消</button>
+              </template>
+            </template>
+            <template v-else>
+              <label class="adv__check">
+                <span>自由摆球</span>
+                <el-switch
+                  :model-value="s.advanced.placeMode"
+                  @change="(v) => onAdvancedToggle('placeMode', v)"
+                />
+              </label>
+              <span class="adv__sep" aria-hidden="true" />
+              <button
+                class="adv-nav"
+                type="button"
+                aria-label="上一个球局"
+                :disabled="s.layouts.length === 0"
+                @click="stepLayout(-1)"
+              >
+                ‹
+              </button>
+              <span class="adv__value" :title="selectedLayout?.name || ''">
+                {{ selectedLayout?.name || '暂无球局' }}
+              </span>
+              <button
+                class="adv-nav"
+                type="button"
+                aria-label="下一个球局"
+                :disabled="s.layouts.length === 0"
+                @click="stepLayout(1)"
+              >
+                ›
+              </button>
+              <button
+                class="adv-btn"
+                type="button"
+                :disabled="!selectedLayout || !gameReady"
+                @click="onLoadLayout"
+              >
+                加载
+              </button>
+              <button class="adv-btn" type="button" :disabled="!gameReady" @click="openSaveLayout">
+                保存
+              </button>
+              <button
+                class="adv-btn"
+                type="button"
+                :disabled="!selectedLayout || selectedLayout.builtin"
+                @click="openRenameLayout"
+              >
+                改名
+              </button>
+              <button
+                class="adv-btn"
+                type="button"
+                :disabled="!selectedLayout || selectedLayout.builtin"
+                @click="openDeleteLayout"
+              >
+                删除
+              </button>
+            </template>
+          </template>
+
+          <template v-else-if="advTab === 'trajectory'">
+            <label class="adv__check">
+              <span>轨迹绘制</span>
+              <el-switch
+                :model-value="s.advanced.trajectoryEnabled"
+                @change="(v) => onAdvancedToggle('trajectoryEnabled', v)"
+              />
+            </label>
+            <label class="adv__option">
+              <input
+                type="checkbox"
+                :checked="s.advanced.recordCue"
+                @change="onRecordToggle('recordCue', $event)"
+              />
+              <span>母球轨迹</span>
+            </label>
+            <label class="adv__option">
+              <input
+                type="checkbox"
+                :checked="s.advanced.recordTarget"
+                @change="onRecordToggle('recordTarget', $event)"
+              />
+              <span>目标球轨迹</span>
+            </label>
+            <span class="adv__sep" aria-hidden="true" />
+            <label class="adv__color">
+              <span>每杆颜色</span>
+              <input
+                type="color"
+                :value="s.advanced.shotColor"
+                @change="onColorChange('shotColor', $event)"
+              />
+            </label>
+            <label class="adv__color">
+              <span>母球颜色</span>
+              <input
+                type="color"
+                :value="s.advanced.cueColor"
+                @change="onColorChange('cueColor', $event)"
+              />
+            </label>
+            <button
+              class="adv-btn"
+              type="button"
+              :disabled="s.advanced.trajectoryCount === 0"
+              @click="onClearTrajectories"
+            >
+              清除轨迹
+            </button>
+          </template>
+
+          <template v-else>
+            <label class="adv__check">
+              <span>角度测量</span>
+              <el-switch
+                :model-value="s.advanced.angleEnabled"
+                @change="(v) => onAdvancedToggle('angleEnabled', v)"
+              />
+            </label>
+            <span class="adv__sep" aria-hidden="true" />
+            <span class="adv__label">快捷键</span>
+            <template v-if="!angleCapturing">
+              <button
+                class="adv-btn adv__key"
+                type="button"
+                title="点击修改快捷键"
+                @click="startCaptureHotkey"
+              >
+                {{ s.advanced.angleHotkey }}
+              </button>
+            </template>
+            <template v-else>
+              <span class="adv__capture">请按下新快捷键…</span>
+              <button class="adv-btn" type="button" @click="stopCaptureHotkey">取消</button>
+            </template>
+          </template>
+        </div>
       </section>
     </main>
 
@@ -839,18 +1289,260 @@ onBeforeUnmount(() => {
   color: var(--danger);
 }
 
-.live__bottom {
-  display: grid;
+/* ────────────────────────── 底部高级功能卡片（球局 / 轨迹 / 角度） ────────────────────────── */
+
+.adv {
+  display: flex;
   flex: 1 1 0;
-  place-items: center;
-  min-height: 3.5rem;
-  padding: 0.75rem;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-height: 5.25rem;
+  padding: 0.5rem 0.875rem;
+  overflow: hidden;
 }
 
-.live__bottom-text {
+.adv__bar {
+  display: flex;
+  flex: none;
+  gap: 0.75rem;
+  align-items: center;
+  min-height: 1.5rem;
+}
+
+.adv__tabs {
+  display: flex;
+  flex: none;
+  gap: 0.25rem;
+}
+
+.adv__tab {
+  padding: 0.125rem 0.625rem;
+  font: inherit;
   font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--text-2);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.adv__tab:hover {
+  color: var(--text-1);
+  background: var(--surface-2);
+}
+
+.adv__tab.is-active {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+
+.adv__tip {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.75rem;
   color: var(--text-3);
+  text-align: right;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.adv__tip.is-err {
+  color: var(--danger);
+}
+
+.adv__body {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  min-height: 2.125rem;
+}
+
+.adv__check {
+  display: inline-flex;
+  gap: 0.375rem;
+  align-items: center;
+  font-size: 0.8125rem;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+
+.adv__option {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+  font-size: 0.75rem;
+  color: var(--text-2);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.adv__option input {
+  width: 0.875rem;
+  height: 0.875rem;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--primary);
+}
+
+.adv__sep {
+  flex: none;
+  width: 1px;
+  height: 1.25rem;
+  margin-inline: 0.125rem;
+  background: var(--border);
+}
+
+.adv__label {
+  font-size: 0.75rem;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.adv__value {
+  min-width: 7rem;
+  max-width: 11rem;
+  padding: 0 0.25rem;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  color: var(--text-1);
   text-align: center;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.adv-nav {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  color: var(--text-2);
+  cursor: pointer;
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.adv-nav:hover:not(:disabled) {
+  color: var(--text-1);
+  border-color: var(--primary);
+}
+
+.adv-nav:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.adv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 1.75rem;
+  padding: 0.125rem 0.625rem;
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1.2;
+  color: var(--text-1);
+  white-space: nowrap;
+  cursor: pointer;
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.adv-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+}
+
+.adv-btn:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.adv-btn--primary {
+  color: #fff;
+  background: var(--primary-active);
+}
+
+.adv-btn--primary:hover:not(:disabled) {
+  background: var(--primary);
+  border-color: transparent;
+}
+
+.adv-btn--danger {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+}
+
+.adv-btn--danger:hover:not(:disabled) {
+  color: #fff;
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.adv__key {
+  min-width: 4.5rem;
+  font-family: Consolas, 'Courier New', monospace;
+}
+
+.adv__capture {
+  font-size: 0.75rem;
+  color: var(--primary);
+}
+
+.adv__input {
+  width: 11rem;
+  height: 1.75rem;
+  padding: 0 0.5rem;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--text-1);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  outline: none;
+}
+
+.adv__input:focus {
+  border-color: var(--primary);
+}
+
+.adv__color {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+  font-size: 0.75rem;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.adv__color input[type='color'] {
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
 }
 
 /* ────────────────────────── 右列：两卡上下平分 ────────────────────────── */

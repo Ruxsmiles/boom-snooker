@@ -12,7 +12,7 @@
  * 逻辑与原 C# 一一对应（中文日志文案也保持一致），改动处都有注释。
  */
 import * as W from './win32'
-import type { PracticeRuleInfo } from '@shared/types/practice'
+import type { PracticeLayoutBall, PracticeRuleInfo } from '@shared/types/practice'
 
 export const RVA_TABLE_PTR = 0x9ad04
 export const RVA_TABLE_VTABLE = 0x8adcc
@@ -31,8 +31,35 @@ const OUT_Y = 0.83
 const BALL_D = 0.093
 const STABLE_MS = 320
 const POLL_MS = 22
+const FAST_POLL_MS = 8
+const FAST_WINDOW_MS = 180
 const WARMUP_MS = 1500
 const ATTACH_RETRY_MS = 250
+
+export interface BallInfo {
+  slot: number
+  x: number
+  y: number
+  state: number
+  inPlay: boolean
+}
+
+export interface TrajectoryPoint {
+  x: number
+  y: number
+}
+
+export interface ShotTrajectoryData {
+  cue: TrajectoryPoint[] | null
+  target: { slot: number; path: TrajectoryPoint[] } | null
+}
+
+interface TrajSample {
+  cueX: number
+  cueY: number
+  /** 22 颗球的位置 [x0,y0,x1,y1,...]（球桌坐标） */
+  coords: Float32Array
+}
 
 export interface RuleState {
   stage: number
@@ -81,6 +108,21 @@ function countReds(table: Buffer): number {
   let n = 0
   for (let i = 7; i < NUM_BALLS; i++) if (ballInPlay(table, i)) n++
   return n
+}
+
+function readBallInfos(table: Buffer): BallInfo[] {
+  const out: BallInfo[] = []
+  for (let i = 0; i < NUM_BALLS; i++) {
+    const o = BALL_OFF + i * BALL_STRIDE
+    out.push({
+      slot: i,
+      x: table.readFloatLE(o + 4),
+      y: table.readFloatLE(o + 8),
+      state: table.readUInt32LE(stateOff(i)),
+      inPlay: ballInPlay(table, i)
+    })
+  }
+  return out
 }
 
 function pad2(n: number): string {
@@ -140,6 +182,16 @@ export class PracticeEngine {
   private prevCx = 0
   private prevCy = 0
 
+  /** 最近一次读到的 22 颗球信息（覆盖层/摆球/角度用） */
+  private latestBalls: BallInfo[] = []
+  /** 轨迹录制选项（主进程推过来；关闭时清空缓存） */
+  private trajectoryEnabled = false
+  private recordCueTraj = true
+  private recordTargetTraj = true
+  private trajSamples: TrajSample[] | null = null
+  /** 一杆结束并判定为击球后的轨迹回调（主进程负责配色/留存/推给覆盖层） */
+  onTrajectory: ((data: ShotTrajectoryData) => void) | null = null
+
   /** 本局是否已经记录过任何击球（练习窗口/面板用不到，留给日志） */
   private now(): number {
     return Date.now() - this.clockStart
@@ -163,15 +215,19 @@ export class PracticeEngine {
   }
 
   private schedule(): void {
-    this.timer = setTimeout(() => {
-      if (!this.running) return
-      try {
-        this.tick()
-      } catch (error) {
-        this.addLog('内部错误: ' + (error instanceof Error ? error.message : String(error)))
-      }
-      if (this.running) this.schedule()
-    }, POLL_MS)
+    const fast = this.inEpisode || this.now() - this.lastChangeMs < FAST_WINDOW_MS
+    this.timer = setTimeout(
+      () => {
+        if (!this.running) return
+        try {
+          this.tick()
+        } catch (error) {
+          this.addLog('内部错误: ' + (error instanceof Error ? error.message : String(error)))
+        }
+        if (this.running) this.schedule()
+      },
+      fast ? FAST_POLL_MS : POLL_MS
+    )
   }
 
   requestUndo(): void {
@@ -226,6 +282,96 @@ export class PracticeEngine {
 
   getLogs(): string[] {
     return this.logLines.slice()
+  }
+
+  /** 最新球位（22 颗，含是否在台）—— 供摆球命中/落点校验、角度顶点、选中高亮 */
+  getBalls(): BallInfo[] {
+    return this.latestBalls
+  }
+
+  setTrajectoryOptions(enabled: boolean, recordCue: boolean, recordTarget: boolean): void {
+    this.trajectoryEnabled = enabled
+    this.recordCueTraj = recordCue
+    this.recordTargetTraj = recordTarget
+    if (!enabled) this.trajSamples = null
+  }
+
+  /** 读当前整桌状态并导出 22 颗球的坐标与状态字（保存球局用） */
+  captureLayout(): PracticeLayoutBall[] {
+    const snap = this.readTableSnapshot()
+    if (!snap) return []
+    const out: PracticeLayoutBall[] = []
+    for (let i = 0; i < NUM_BALLS; i++) {
+      const o = BALL_OFF + i * BALL_STRIDE
+      out.push({
+        slot: i,
+        x: snap.readFloatLE(o + 4),
+        y: snap.readFloatLE(o + 8),
+        state: snap.readUInt32LE(stateOff(i))
+      })
+    }
+    return out
+  }
+
+  /** 加载球局：整桌写回 22 颗球坐标/状态，清空撤销/重做；白球在台时回到正常瞄准 */
+  applyLayout(balls: PracticeLayoutBall[]): { ok: boolean; message?: string } {
+    if (!this.tableAddr || !this.hProc) return { ok: false, message: '还没有连接到游戏球桌' }
+    if (this.inEpisode || this.now() - this.lastChangeMs < STABLE_MS) {
+      return { ok: false, message: '球还在滚动，请停稳后再试' }
+    }
+    const snap = this.readTableSnapshot()
+    if (!snap) return { ok: false, message: '读取球桌失败' }
+    for (const b of balls) {
+      if (!Number.isInteger(b.slot) || b.slot < 0 || b.slot >= NUM_BALLS) continue
+      if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) continue
+      const o = BALL_OFF + b.slot * BALL_STRIDE
+      snap.writeFloatLE(b.x, o + 4)
+      snap.writeFloatLE(b.y, o + 8)
+      snap.writeUInt32LE(b.state >>> 0, stateOff(b.slot))
+    }
+    const phase = ballInPlay(snap, 0) ? 0 : 1
+    if (!this.writeMem(this.tableAddr, snap, TABLE_SIZE)) {
+      return { ok: false, message: '写入内存失败' }
+    }
+    this.writePhaseFlag(phase)
+    this.undoStack = []
+    this.redoStack = []
+    this.shotSerial = 0
+    this.applyWrittenState(snap, phase, null)
+    this.setIdleStatus()
+    return { ok: true }
+  }
+
+  /** 手动摆球：移动一颗球（不改规则/不算一杆，清空撤销/重做） */
+  moveBall(slot: number, x: number, y: number): { ok: boolean; message?: string } {
+    if (!this.tableAddr || !this.hProc) return { ok: false, message: '还没有连接到游戏球桌' }
+    if (!Number.isInteger(slot) || slot < 0 || slot >= NUM_BALLS) {
+      return { ok: false, message: '无效的球' }
+    }
+    if (this.inEpisode || this.now() - this.lastChangeMs < STABLE_MS) {
+      return { ok: false, message: '球还在滚动，请停稳后再试' }
+    }
+    const snap = this.readTableSnapshot()
+    if (!snap) return { ok: false, message: '读取球桌失败' }
+    const o = BALL_OFF + slot * BALL_STRIDE
+    snap.writeFloatLE(x, o + 4)
+    snap.writeFloatLE(y, o + 8)
+    snap.writeUInt32LE((snap.readUInt32LE(stateOff(slot)) | 1) >>> 0, stateOff(slot))
+    let phase = this.readPhaseFlag()
+    if (slot === 0) {
+      // 手动放下白球后直接进入正常瞄准，避免「自由球」相位让白球继续跟着光标走
+      phase = 0
+      this.writePhaseFlag(0)
+    }
+    if (!this.writeMem(this.tableAddr, snap, TABLE_SIZE)) {
+      return { ok: false, message: '写入内存失败' }
+    }
+    this.undoStack = []
+    this.redoStack = []
+    this.shotSerial = 0
+    this.applyWrittenState(snap, phase, null)
+    this.setIdleStatus()
+    return { ok: true }
   }
 
   ruleInfo(): PracticeRuleInfo {
@@ -308,6 +454,12 @@ export class PracticeEngine {
     return b.readUInt32LE(0)
   }
 
+  private readTableSnapshot(): Buffer | null {
+    if (!this.tableAddr || !this.hProc) return null
+    const b = Buffer.allocUnsafe(TABLE_SIZE)
+    return this.readMem(this.tableAddr, b, TABLE_SIZE) ? b : null
+  }
+
   private readPhaseFlag(): number {
     if (!this.moduleBase) return 0
     const v = this.readU32(this.moduleBase + RVA_PHASE_FLAG)
@@ -335,6 +487,8 @@ export class PracticeEngine {
     this.episodeStartRule = null
     this.undoStack = []
     this.redoStack = []
+    this.trajSamples = null
+    this.latestBalls = []
     this.hasTable = true
     this.status = newStatus
   }
@@ -397,6 +551,7 @@ export class PracticeEngine {
     const curCx = curPos.x
     const curCy = curPos.y
     const curPhase = this.readPhaseFlag()
+    this.latestBalls = readBallInfos(buf)
 
     // 开局快照：不能取“球桌对象刚创建”的那一帧（球还没摆上去），
     // 等看到标准开局摆球（15 红 + 6 彩球都在各自点位）时再记
@@ -421,6 +576,7 @@ export class PracticeEngine {
       this.episodeStartSnap = null
       this.episodeStartBlock = null
       this.inEpisode = false
+      this.trajSamples = null
       this.lastChangeMs = now
       this.prevXn = curXn
       this.prevYn = curYn
@@ -445,6 +601,7 @@ export class PracticeEngine {
           cx: this.prevCx,
           cy: this.prevCy
         })
+        this.beginTrajSamples(this.prevBlock)
         this.status = '球在运动中…'
       } else if (!this.inEpisode) {
         // 还没稳定够久就再次变化：继续当作同一段运动
@@ -455,9 +612,11 @@ export class PracticeEngine {
         }
         if (this.episodeStartBlock === null) this.episodeStartBlock = this.prevBlock
         this.inEpisode = true
+        if (!this.trajSamples) this.beginTrajSamples(this.prevBlock)
       }
       if (this.inEpisode) {
         this.episodeSamples.push({ xn: curXn, yn: curYn, cx: curCx, cy: curCy })
+        this.pushTrajSample(block)
       }
       this.prevBlock = block
       this.lastChangeMs = now
@@ -470,6 +629,7 @@ export class PracticeEngine {
 
     // 本次与上次相同
     if (this.inEpisode && now - this.lastChangeMs >= STABLE_MS) {
+      this.pushTrajSample(block)
       this.inEpisode = false
       const isShot = this.classifyEpisode(
         this.episodeStartBlock,
@@ -477,6 +637,7 @@ export class PracticeEngine {
         this.episodeSamples,
         this.episodeStartPhase
       )
+      const trajectory = isShot ? this.buildTrajectory() : null
       if (isShot && this.episodeStartSnap) {
         // 击球前一定是正常瞄准相位(0)，不用 episodeStartPhase（可能被击球瞬间的过渡相位 2 污染）
         this.pushUndo(this.episodeStartSnap, 0, this.episodeStartRule)
@@ -490,12 +651,15 @@ export class PracticeEngine {
       this.prevBlock = block
       this.setIdleStatus()
       this.updateRuleText(buf)
+      this.trajSamples = null
+      if (isShot && trajectory) this.onTrajectory?.(trajectory)
     } else if (!this.inEpisode) {
       this.idleSnap = Buffer.from(buf)
       this.idlePhase = curPhase
       this.prevBlock = block
     } else if (this.inEpisode) {
       this.episodeSamples.push({ xn: curXn, yn: curYn, cx: curCx, cy: curCy })
+      this.pushTrajSample(block)
     }
     this.prevXn = curXn
     this.prevYn = curYn
@@ -616,6 +780,7 @@ export class PracticeEngine {
     this.episodeStartSnap = null
     this.episodeStartBlock = null
     this.inEpisode = false
+    this.trajSamples = null
     this.lastChangeMs = this.now()
     this.updateRuleText(snap)
   }
@@ -796,6 +961,88 @@ export class PracticeEngine {
     } else {
       this.status = `已连接：可撤销 ${n} 杆，可重做 ${r} 杆（F7 / 滚轮↑ 撤销，F8 / 滚轮↓ 重做）`
     }
+  }
+
+  /* ────────────────────────── 轨迹采样 ────────────────────────── */
+
+  private beginTrajSamples(block: Buffer | null): void {
+    if (!this.trajectoryEnabled || (!this.recordCueTraj && !this.recordTargetTraj) || !block) {
+      this.trajSamples = null
+      return
+    }
+    this.trajSamples = []
+    this.pushTrajSample(block)
+  }
+
+  private pushTrajSample(block: Buffer): void {
+    if (!this.trajSamples) return
+    const coords = new Float32Array(NUM_BALLS * 2)
+    for (let i = 0; i < NUM_BALLS; i++) {
+      const o = i * BALL_STRIDE
+      coords[i * 2] = block.readFloatLE(o + 4)
+      coords[i * 2 + 1] = block.readFloatLE(o + 8)
+    }
+    this.trajSamples.push({ cueX: coords[0], cueY: coords[1], coords })
+    if (this.trajSamples.length > 4000) this.trajSamples.shift()
+  }
+
+  private buildTrajectory(): ShotTrajectoryData | null {
+    const samples = this.trajSamples
+    if (!samples || samples.length < 2) return null
+    const EPS_DIST = 0.0012
+
+    let cue: TrajectoryPoint[] | null = null
+    if (this.recordCueTraj) {
+      const pts: TrajectoryPoint[] = []
+      let lx = NaN
+      let ly = NaN
+      for (const s of samples) {
+        if (Number.isNaN(lx) || Math.hypot(s.cueX - lx, s.cueY - ly) >= EPS_DIST) {
+          pts.push({ x: s.cueX, y: s.cueY })
+          lx = s.cueX
+          ly = s.cueY
+        }
+      }
+      cue = pts.length >= 2 ? pts : null
+    }
+
+    let target: { slot: number; path: TrajectoryPoint[] } | null = null
+    if (this.recordTargetTraj) {
+      const init = samples[0].coords
+      const moveEps = 0.0025
+      let firstSlot = -1
+      let firstIdx = -1
+      for (let k = 1; k < samples.length && firstSlot < 0; k++) {
+        const c = samples[k].coords
+        for (let i = 1; i < NUM_BALLS; i++) {
+          const dx = c[i * 2] - init[i * 2]
+          const dy = c[i * 2 + 1] - init[i * 2 + 1]
+          if (dx * dx + dy * dy > moveEps * moveEps) {
+            firstSlot = i
+            firstIdx = k
+            break
+          }
+        }
+      }
+      if (firstSlot > 0 && firstIdx > 0) {
+        const pts: TrajectoryPoint[] = [{ x: init[firstSlot * 2], y: init[firstSlot * 2 + 1] }]
+        let lx = pts[0].x
+        let ly = pts[0].y
+        for (let k = firstIdx; k < samples.length; k++) {
+          const x = samples[k].coords[firstSlot * 2]
+          const y = samples[k].coords[firstSlot * 2 + 1]
+          if (Math.hypot(x - lx, y - ly) >= EPS_DIST) {
+            pts.push({ x, y })
+            lx = x
+            ly = y
+          }
+        }
+        if (pts.length >= 2) target = { slot: firstSlot, path: pts }
+      }
+    }
+
+    if (!cue && !target) return null
+    return { cue, target }
   }
 
   /* ────────────────────────── 运动归类：击球还是摆球 ────────────────────────── */

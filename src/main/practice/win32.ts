@@ -261,6 +261,11 @@ export const SW_HIDE = 0
 export const SW_SHOWNOACTIVATE = 4
 
 export const WH_MOUSE_LL = 14
+export const WM_MOUSEMOVE = 0x0200
+export const WM_LBUTTONDOWN = 0x0201
+export const WM_LBUTTONUP = 0x0202
+export const WM_RBUTTONDOWN = 0x0204
+export const WM_RBUTTONUP = 0x0205
 export const WM_MOUSEWHEEL = 0x020a
 
 /* ────────────────────────── 封装函数 ────────────────────────── */
