@@ -1,12 +1,12 @@
 <script setup lang="ts">
 /**
- * 练习窗口页面（2026-12-30，布局改版）
+ * 练习窗口页面（2026-12-30，三列布局）
  *
- * 按主窗口的「悬浮卡片」骨架布局（草图：左占位 / 中列 / 右列）：
- *   - 左侧：数据相关内容（占位）
- *   - 中间：标题栏（主窗口同款：品牌 + 主题切换 + 最小化/关闭）→ 游戏控制卡（当前击打目标球、
- *           规则模拟、撤销/重做、游戏设置、大小窗口、重置球局、结束练习）→ #game-area 占位 → 底部占位
- *   - 右侧：历史记录 / 状态与日志（默认折叠）
+ * 三列网格：左右两列等宽；中间列宽 = 当前游戏画面宽度（大 1024 / 小 800）。
+ * 标题栏横跨中、右两列；游戏窗口（以及它上、下的两张卡片）在整个窗口水平居中。
+ *   - 左列：数据面板占位（全高）
+ *   - 中列：游戏控制卡（左上规则模拟开关；右上球杆动画 + 实体球；按钮行靠右）→ 游戏占位 → 底部占位
+ *   - 右列：历史记录 / 状态与日志，上下平分高度，默认都展开
  * #game-area 仍是游戏窗口的占位区：量出 DOM 矩形×dpr 报给主进程，游戏窗口是主进程挂到本窗口名下的
  * 归属顶层窗口，贴着占位区显示。
  */
@@ -16,18 +16,18 @@ import AppIcon from '@renderer/components/AppIcon.vue'
 import WindowControls from '@renderer/components/layout/WindowControls.vue'
 import { iconSize, type IconName } from '@renderer/icons'
 import { usePracticeStore, useThemeStore } from '@renderer/stores'
-import { GAME_SIZE_LABEL } from '@renderer/stores/practice'
 
 const practice = usePracticeStore()
 const s = computed(() => practice.state)
 
 const dpr = window.devicePixelRatio || 1
 
-/** 占位区 CSS 尺寸 = 游戏画面区物理像素 / dpr */
+/** 占位区 / 中列的 CSS 尺寸 = 游戏画面区物理像素 / dpr */
 const gameCssW = computed(() => Math.round(s.value.gameWidth / dpr))
 const gameCssH = computed(() => Math.round(s.value.gameHeight / dpr))
+const liveStyle = computed(() => ({ '--game-w': `${gameCssW.value}px` }))
 
-/* ────────────────────────── 标题栏：主题切换（与主窗口顶部栏同款） ────────────────────────── */
+/* ────────────────────────── 标题栏：主题切换（与主窗口共用同一套主题状态） ────────────────────────── */
 
 const theme = useThemeStore()
 const { isDark: themeIsDark } = storeToRefs(theme)
@@ -37,7 +37,7 @@ function toggleTheme(): void {
   void theme.toggle()
 }
 
-/* ────────────────────────── 当前击打目标球（CSS 实体球） ────────────────────────── */
+/* ────────────────────────── 当前击打目标球（球杆 + CSS 实体球；不显示文字） ────────────────────────── */
 
 type BallKey = 'red' | 'yellow' | 'green' | 'brown' | 'blue' | 'pink' | 'black'
 const COLOUR_BALLS: BallKey[] = ['yellow', 'green', 'brown', 'blue', 'pink', 'black']
@@ -45,34 +45,24 @@ const COLOUR_NAMES = ['', '黄球', '绿球', '棕球', '蓝球', '粉球', '黑
 
 interface TargetView {
   balls: BallKey[]
+  /** 仅给无障碍 aria-label 用，不显示在界面上 */
   label: string
-  sub: string
 }
 
 const targetView = computed<TargetView>(() => {
-  if (!s.value.ruleEnabled) {
-    return { balls: [], label: '规则模拟已关闭', sub: '不限制击球目标' }
-  }
-  if (!s.value.active || !s.value.hasTable) {
-    return { balls: [], label: '等待进入球桌…', sub: '' }
-  }
+  if (!s.value.ruleEnabled) return { balls: [], label: '规则模拟已关闭' }
+  if (!s.value.active || !s.value.hasTable) return { balls: [], label: '等待进入球桌' }
   const r = s.value.rule
   if (r.stage === 0) {
-    if (r.onRed) return { balls: ['red'], label: '红球', sub: `剩余红球 ${r.reds}` }
-    return { balls: COLOUR_BALLS, label: '任意彩球', sub: `剩余红球 ${r.reds}` }
+    if (r.onRed) return { balls: ['red'], label: '红球' }
+    return { balls: COLOUR_BALLS, label: '任意彩球' }
   }
-  if (r.stage === 1) {
-    return { balls: COLOUR_BALLS, label: '任意彩球', sub: '最后一颗红球后的自由彩球' }
-  }
+  if (r.stage === 1) return { balls: COLOUR_BALLS, label: '任意彩球' }
   if (r.stage === 2) {
     const key = COLOUR_BALLS[r.target - 1]
-    return {
-      balls: key ? [key] : [],
-      label: COLOUR_NAMES[r.target] ?? '—',
-      sub: '按顺序打彩球'
-    }
+    return { balls: key ? [key] : [], label: COLOUR_NAMES[r.target] ?? '—' }
   }
-  return { balls: [], label: '彩球清台完成', sub: '' }
+  return { balls: [], label: '彩球清台完成' }
 })
 
 function onRuleChange(value: string | number | boolean): void {
@@ -119,14 +109,9 @@ const canUndo = computed(() => s.value.active && s.value.undo.length > 0)
 const canRedo = computed(() => s.value.active && s.value.redo.length > 0)
 const canReset = computed(() => s.value.active && s.value.hasTable)
 const gameReady = computed(() => s.value.embedded)
+const sizeIcon = computed<IconName>(() => (s.value.gameWidth >= 1024 ? 'restore' : 'maximize'))
 const isLaunching = computed(() =>
   ['launching', 'waiting-dialog', 'selecting', 'waiting-game'].includes(s.value.launchStage)
-)
-const sizeLabel = computed(() => GAME_SIZE_LABEL(s.value.gameWidth))
-const sizeButtonTitle = computed(() =>
-  s.value.gameWidth >= 1024
-    ? `当前：${sizeLabel.value}，点击切到小窗口`
-    : `当前：${sizeLabel.value}，点击切到大窗口`
 )
 
 interface GamePlaceholder {
@@ -175,10 +160,10 @@ const historyRows = computed<HistoryRow[]>(() => {
   return rows
 })
 
-/* ────────────────────────── 状态与日志（默认折叠，展开限高内部滚动） ────────────────────────── */
+/* ────────────────────────── 状态与日志（默认展开，卡片内部滚动） ────────────────────────── */
 
 const logsRef = ref<HTMLElement | null>(null)
-const logsOpen = ref(false)
+const logsOpen = ref(true)
 watch(
   () => s.value.logs[s.value.logs.length - 1],
   async () => {
@@ -207,8 +192,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="live">
-    <!-- 左侧：后续数据面板占位 -->
+  <div class="live" :style="liveStyle">
+    <!-- 左列：后续数据面板占位（全高） -->
     <aside class="live__side card">
       <div class="live__side-empty">
         <p class="live__side-text">后期会做一些<br />数据相关内容</p>
@@ -216,190 +201,225 @@ onBeforeUnmount(() => {
       </div>
     </aside>
 
-    <div class="live__main">
-      <!-- 标题栏：按主窗口顶部栏样式（品牌 + 主题 + 最小化/关闭） -->
-      <header class="live__topbar card">
-        <div class="live__brand">
-          <span class="live__brand-mark">
-            <AppIcon name="logo" size="1.35rem" />
-          </span>
-          <span class="live__brand-name">斯诺克练习</span>
-        </div>
-        <div class="live__topbar-right no-drag">
-          <button
-            class="icon-btn"
-            type="button"
-            :title="themeIsDark ? '切换到亮色' : '切换到暗色'"
-            :aria-label="themeIsDark ? '切换到亮色' : '切换到暗色'"
-            @click="toggleTheme"
-          >
-            <AppIcon :name="themeIcon" :size="iconSize(themeIcon, '1.125rem')" />
-          </button>
-          <span class="divider" aria-hidden="true" />
-          <WindowControls :show-maximize="false" />
-        </div>
-      </header>
+    <!-- 标题栏：横跨中、右两列（按主窗口顶部栏样式） -->
+    <header class="live__topbar card">
+      <div class="live__brand">
+        <span class="live__brand-mark">
+          <AppIcon name="logo" size="1.35rem" />
+        </span>
+        <span class="live__brand-name">斯诺克练习</span>
+      </div>
+      <div class="live__topbar-right no-drag">
+        <button
+          class="icon-btn"
+          type="button"
+          :title="themeIsDark ? '切换到亮色' : '切换到暗色'"
+          :aria-label="themeIsDark ? '切换到亮色' : '切换到暗色'"
+          @click="toggleTheme"
+        >
+          <AppIcon :name="themeIcon" :size="iconSize(themeIcon, '1.125rem')" />
+        </button>
+        <span class="divider" aria-hidden="true" />
+        <WindowControls :show-maximize="false" />
+      </div>
+    </header>
 
-      <div class="live__body">
-        <!-- 中间列：游戏控制卡 / 游戏窗口 / 底部占位 -->
-        <main ref="centerEl" class="live__center">
-          <section class="ctrl card">
-            <div class="ctrl__row">
-              <div class="target" aria-live="polite">
-                <span class="target__label">当前击打</span>
-                <div v-if="targetView.balls.length" class="target__balls">
-                  <span v-for="b in targetView.balls" :key="b" class="ball" :class="`ball--${b}`" />
-                </div>
-                <span class="target__name">{{ targetView.label }}</span>
-                <span v-if="targetView.sub" class="target__sub">{{ targetView.sub }}</span>
-              </div>
-              <div class="rule-switch">
-                <span class="rule-switch__label">规则模拟</span>
-                <el-switch :model-value="s.ruleEnabled" @change="onRuleChange" />
-              </div>
-            </div>
-
-            <div class="ctrl__row ctrl__row--actions">
-              <button
-                class="act act--primary"
-                type="button"
-                :disabled="!canUndo"
-                title="撤销上一杆（F7 / 滚轮↑）；球滚动中按下会等停稳后生效"
-                @click="practice.undo()"
-              >
-                撤销上一杆
-                <span class="act__kbd">F7 / 滚轮↑</span>
-              </button>
-              <button
-                class="act"
-                type="button"
-                :disabled="!canRedo"
-                title="重做（F8 / 滚轮↓）"
-                @click="practice.redo()"
-              >
-                重做
-                <span class="act__kbd">F8 / 滚轮↓</span>
-              </button>
-              <span class="ctrl__sep" aria-hidden="true" />
-              <button
-                class="btn"
-                type="button"
-                :disabled="!gameReady"
-                @click="practice.openGameSettings()"
-              >
-                游戏设置
-              </button>
-              <button
-                class="btn"
-                type="button"
-                :disabled="!gameReady"
-                :title="sizeButtonTitle"
-                @click="practice.toggleGameSize()"
-              >
-                切换大小窗口
-              </button>
-              <button
-                class="btn"
-                type="button"
-                :disabled="!canReset"
-                title="把球局恢复到开局摆球，并清空撤销/重做记录；球滚动中按下会等停稳后生效"
-                @click="practice.reset()"
-              >
-                重置球局
-              </button>
-              <span class="ctrl__spacer" />
-              <button
-                class="btn btn--danger"
-                type="button"
-                title="结束练习（F10）"
-                @click="practice.requestStop()"
-              >
-                结束练习
-                <span class="act__kbd">F10</span>
-              </button>
-            </div>
-          </section>
-
-          <div class="live__game">
-            <div
-              ref="gameAreaEl"
-              class="live__game-area"
-              :style="{ width: gameCssW + 'px', height: gameCssH + 'px' }"
-            >
-              <div
-                v-if="!s.embedded"
-                class="live__game-placeholder"
-                :class="{ 'is-error': gamePlaceholder.isError }"
-              >
-                <p class="live__game-title">{{ gamePlaceholder.title }}</p>
-                <p v-if="gamePlaceholder.sub" class="live__game-sub">{{ gamePlaceholder.sub }}</p>
-                <button
-                  v-if="gamePlaceholder.showRetry"
-                  class="btn btn--primary"
-                  type="button"
-                  @click="practice.start()"
-                >
-                  重新开始游戏
-                </button>
-              </div>
+    <!-- 中列：游戏控制卡 / 游戏窗口 / 底部占位（宽度 = 游戏画面宽度） -->
+    <main ref="centerEl" class="live__center">
+      <section class="ctrl card">
+        <div class="ctrl__row ctrl__row--top">
+          <div class="rule-switch">
+            <span class="rule-switch__label">规则模拟</span>
+            <el-switch :model-value="s.ruleEnabled" @change="onRuleChange" />
+          </div>
+          <div class="target" :aria-label="targetView.label" aria-live="polite">
+            <svg class="cue" viewBox="0 0 120 16" aria-hidden="true">
+              <defs>
+                <linearGradient id="practice-cue-wood" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0" stop-color="#3a2211" />
+                  <stop offset="0.3" stop-color="#7c4b22" />
+                  <stop offset="0.62" stop-color="#d2a361" />
+                  <stop offset="0.84" stop-color="#eed6a4" />
+                </linearGradient>
+              </defs>
+              <path d="M1 3.4 L96 6.7 L96 9.3 L1 12.6 Z" fill="url(#practice-cue-wood)" />
+              <rect x="96" y="6" width="9" height="4" rx="0.8" fill="#f1ead9" />
+              <path d="M105 6 L115 7.1 L115 8.9 L105 10 Z" fill="#3b73d9" />
+            </svg>
+            <div v-if="targetView.balls.length" class="target__balls">
+              <span v-for="b in targetView.balls" :key="b" class="ball" :class="`ball--${b}`" />
             </div>
           </div>
+        </div>
 
-          <section class="live__bottom card">
-            <span class="live__bottom-text">预留区域 · 这里我还没想好实现什么，先占位</span>
-          </section>
-        </main>
+        <div class="ctrl__row ctrl__row--actions">
+          <button
+            class="act act--primary"
+            type="button"
+            :disabled="!canUndo"
+            title="撤销上一杆（F7 / 滚轮↑）；球滚动中按下会等停稳后生效"
+            @click="practice.undo()"
+          >
+            撤销上一杆
+            <span class="act__kbd">F7 / 滚轮↑</span>
+          </button>
+          <button
+            class="act"
+            type="button"
+            :disabled="!canRedo"
+            title="重做（F8 / 滚轮↓）"
+            @click="practice.redo()"
+          >
+            重做
+            <span class="act__kbd">F8 / 滚轮↓</span>
+          </button>
+          <span class="ctrl__sep" aria-hidden="true" />
 
-        <!-- 右侧列：历史记录 / 状态与日志 -->
-        <aside class="live__right">
-          <section class="sidecard sidecard--history card">
-            <div class="sidecard__head">
-              <span class="sidecard__title">历史记录</span>
-              <span class="sidecard__meta">
-                可撤销 {{ s.undo.length }} · 可重做 {{ s.redo.length }}
-              </span>
-            </div>
-            <ul class="hist">
-              <li
-                v-for="(row, i) in historyRows"
-                :key="i"
-                class="hist__row"
-                :class="`hist__row--${row.kind}`"
-              >
-                <span class="hist__mark">{{
-                  row.kind === 'current' ? '▶' : row.kind === 'redo' ? '↪' : '↩'
-                }}</span>
-                <span class="hist__text">{{ row.text }}</span>
-              </li>
-            </ul>
-          </section>
-
-          <section class="sidecard sidecard--logs card">
+          <el-tooltip content="游戏设置" placement="top" :show-after="150">
             <button
-              class="sidecard__toggle"
+              class="icon-act"
               type="button"
-              :aria-expanded="logsOpen"
-              @click="logsOpen = !logsOpen"
+              :disabled="!gameReady"
+              aria-label="游戏设置"
+              @click="practice.openGameSettings()"
             >
-              <span class="sidecard__title">状态与日志</span>
-              <span class="sidecard__chevron" :class="{ 'is-open': logsOpen }" aria-hidden="true"
-                >▾</span
-              >
+              <svg class="icon-svg" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                <path
+                  d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
             </button>
-            <template v-if="logsOpen">
-              <p class="status">{{ s.status }}</p>
-              <pre ref="logsRef" class="logs">{{ s.logs.join('\n') }}</pre>
-            </template>
-          </section>
-        </aside>
+          </el-tooltip>
+
+          <el-tooltip content="切换大小窗口" placement="top" :show-after="150">
+            <button
+              class="icon-act"
+              type="button"
+              :disabled="!gameReady"
+              aria-label="切换大小窗口"
+              @click="practice.toggleGameSize()"
+            >
+              <AppIcon :name="sizeIcon" size="1.05rem" />
+            </button>
+          </el-tooltip>
+
+          <el-tooltip content="重置球局" placement="top" :show-after="150">
+            <button
+              class="icon-act"
+              type="button"
+              :disabled="!canReset"
+              aria-label="重置球局"
+              @click="practice.reset()"
+            >
+              <svg class="icon-svg" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                <polyline
+                  points="1 4 1 10 7 10"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+                <path
+                  d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </button>
+          </el-tooltip>
+        </div>
+      </section>
+
+      <div class="live__game">
+        <div
+          ref="gameAreaEl"
+          class="live__game-area"
+          :style="{ width: gameCssW + 'px', height: gameCssH + 'px' }"
+        >
+          <div
+            v-if="!s.embedded"
+            class="live__game-placeholder"
+            :class="{ 'is-error': gamePlaceholder.isError }"
+          >
+            <p class="live__game-title">{{ gamePlaceholder.title }}</p>
+            <p v-if="gamePlaceholder.sub" class="live__game-sub">{{ gamePlaceholder.sub }}</p>
+            <button
+              v-if="gamePlaceholder.showRetry"
+              class="btn btn--primary"
+              type="button"
+              @click="practice.start()"
+            >
+              重新开始游戏
+            </button>
+          </div>
+        </div>
       </div>
-    </div>
+
+      <section class="live__bottom card">
+        <span class="live__bottom-text">预留区域 · 这里我还没想好实现什么，先占位</span>
+      </section>
+    </main>
+
+    <!-- 右列：历史记录 / 状态与日志（上下平分，默认都展开） -->
+    <aside class="live__right">
+      <section class="sidecard card">
+        <div class="sidecard__head">
+          <span class="sidecard__title">历史记录</span>
+          <span class="sidecard__meta"
+            >可撤销 {{ s.undo.length }} · 可重做 {{ s.redo.length }}</span
+          >
+        </div>
+        <ul class="hist">
+          <li
+            v-for="(row, i) in historyRows"
+            :key="i"
+            class="hist__row"
+            :class="`hist__row--${row.kind}`"
+          >
+            <span class="hist__mark">{{
+              row.kind === 'current' ? '▶' : row.kind === 'redo' ? '↪' : '↩'
+            }}</span>
+            <span class="hist__text">{{ row.text }}</span>
+          </li>
+        </ul>
+      </section>
+
+      <section class="sidecard card">
+        <button
+          class="sidecard__toggle"
+          type="button"
+          :aria-expanded="logsOpen"
+          @click="logsOpen = !logsOpen"
+        >
+          <span class="sidecard__title">状态与日志</span>
+          <span class="sidecard__chevron" :class="{ 'is-open': logsOpen }" aria-hidden="true"
+            >▾</span
+          >
+        </button>
+        <template v-if="logsOpen">
+          <p class="status">{{ s.status }}</p>
+          <pre ref="logsRef" class="logs">{{ s.logs.join('\n') }}</pre>
+        </template>
+      </section>
+    </aside>
   </div>
 </template>
 
 <style scoped>
+/* 三列：左右等宽（1fr + 1fr）；中列 = 游戏画面宽度；标题栏跨中、右两列 */
 .live {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--game-w) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 0.75rem;
   height: 100vh;
   padding: 0.75rem;
@@ -408,15 +428,18 @@ onBeforeUnmount(() => {
   background: var(--bg);
 }
 
-/* ────────────────────────── 左侧占位 ────────────────────────── */
+/* ────────────────────────── 左列占位 ────────────────────────── */
 
 .live__side {
   display: flex;
-  flex: 0 0 clamp(10rem, 11vw, 13rem);
+  grid-row: 1 / 3;
+  grid-column: 1;
   align-items: center;
   justify-content: center;
+  min-width: 0;
   min-height: 0;
   padding: 1rem;
+  overflow: hidden;
 }
 
 .live__side-empty {
@@ -442,22 +465,15 @@ onBeforeUnmount(() => {
   border-radius: 999px;
 }
 
-/* ────────────────────────── 主区域 / 标题栏 ────────────────────────── */
-
-.live__main {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 0.75rem;
-  min-width: 0;
-  min-height: 0;
-}
+/* ────────────────────────── 标题栏（横跨中、右两列） ────────────────────────── */
 
 .live__topbar {
   display: flex;
-  flex: none;
+  grid-row: 1;
+  grid-column: 2 / 4;
   align-items: center;
   justify-content: space-between;
+  min-width: 0;
   min-height: 4rem;
   padding: 0.5rem 0.75rem 0.5rem 1rem;
   /* 整条顶栏可拖动窗口 */
@@ -530,24 +546,18 @@ onBeforeUnmount(() => {
   background: var(--border);
 }
 
-/* ────────────────────────── 主体（中列 + 右列） ────────────────────────── */
-
-.live__body {
-  display: flex;
-  flex: 1;
-  gap: 0.75rem;
-  min-width: 0;
-  min-height: 0;
-}
+/* ────────────────────────── 中列（宽 = 游戏画面宽度） ────────────────────────── */
 
 .live__center {
   display: flex;
-  flex: 1;
+  grid-row: 2;
+  grid-column: 2;
   flex-direction: column;
   gap: 0.75rem;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 /* ────────────────────────── 游戏控制卡 ────────────────────────── */
@@ -567,46 +577,13 @@ onBeforeUnmount(() => {
   min-height: 1.75rem;
 }
 
+.ctrl__row--top {
+  justify-content: space-between;
+}
+
 .ctrl__row--actions {
   flex-wrap: wrap;
-}
-
-.target {
-  display: flex;
-  flex: 1 1 auto;
-  gap: 0.5rem;
-  align-items: center;
-  min-width: 0;
-}
-
-.target__label {
-  flex: none;
-  font-size: 0.8125rem;
-  color: var(--text-2);
-  letter-spacing: 0.04em;
-}
-
-.target__balls {
-  display: flex;
-  flex: none;
-  gap: 0.375rem;
-  align-items: center;
-  padding-inline: 0.125rem;
-}
-
-.target__name {
-  flex: none;
-  font-size: 1rem;
-  color: var(--text-1);
-}
-
-.target__sub {
-  min-width: 0;
-  overflow: hidden;
-  font-size: 0.8125rem;
-  color: var(--text-3);
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  justify-content: flex-end;
 }
 
 .rule-switch {
@@ -614,7 +591,6 @@ onBeforeUnmount(() => {
   flex: none;
   gap: 0.5rem;
   align-items: center;
-  margin-left: auto;
 }
 
 .rule-switch__label {
@@ -622,19 +598,61 @@ onBeforeUnmount(() => {
   color: var(--text-2);
 }
 
+/* 当前击打目标：球杆（带轻微推杆动画）+ 实体球，靠右显示 */
+.target {
+  display: flex;
+  flex: none;
+  gap: 0.375rem;
+  align-items: center;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.target__balls {
+  display: flex;
+  gap: 0.375rem;
+  align-items: center;
+}
+
+.cue {
+  flex: none;
+  width: 5rem;
+  height: 1.125rem;
+  overflow: visible;
+  transform-origin: 100% 50%;
+  animation: cue-stroke 2.4s ease-in-out infinite;
+}
+
+@keyframes cue-stroke {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+
+  50% {
+    transform: translateX(-0.25rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cue {
+    animation: none;
+  }
+}
+
 /* 实体球（黄绿棕蓝粉黑 + 红）：纯 CSS 画，随主题不变 */
 .ball {
   display: inline-block;
   flex: none;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 1.25rem;
+  height: 1.25rem;
   border-radius: 50%;
   background:
     radial-gradient(circle at 34% 28%, rgb(255 255 255 / 85%) 0 12%, rgb(255 255 255 / 0%) 32%),
     radial-gradient(circle at 50% 45%, var(--ball-hi), var(--ball) 58%, var(--ball-lo) 100%);
   box-shadow:
-    inset -2px -3px 5px rgb(0 0 0 / 28%),
-    0 1px 2px rgb(0 0 0 / 25%);
+    inset -1px -2px 3px rgb(0 0 0 / 28%),
+    0 1px 2px rgb(0 0 0 / 22%);
 }
 
 .ball--red {
@@ -737,16 +755,35 @@ onBeforeUnmount(() => {
   border-color: transparent;
 }
 
-.btn--danger {
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+.icon-act {
+  display: inline-grid;
+  place-items: center;
+  width: 2.125rem;
+  height: 2.125rem;
+  padding: 0;
+  color: var(--text-2);
+  cursor: pointer;
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
 }
 
-.btn--danger:hover:not(:disabled) {
-  color: #fff;
-  background: var(--danger);
-  border-color: var(--danger);
+.icon-act:hover:not(:disabled) {
+  color: var(--text-1);
+  border-color: var(--primary);
+}
+
+.icon-act:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.icon-svg {
+  display: block;
 }
 
 .ctrl__sep {
@@ -754,10 +791,6 @@ onBeforeUnmount(() => {
   height: 1.375rem;
   margin-inline: 0.125rem;
   background: var(--border);
-}
-
-.ctrl__spacer {
-  flex: 1 1 auto;
 }
 
 /* ────────────────────────── 游戏窗口占位 / 底部占位 ────────────────────────── */
@@ -820,11 +853,12 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
-/* ────────────────────────── 右侧列 ────────────────────────── */
+/* ────────────────────────── 右列：两卡上下平分 ────────────────────────── */
 
 .live__right {
   display: flex;
-  flex: 0 0 clamp(15rem, 16vw, 19rem);
+  grid-row: 2;
+  grid-column: 3;
   flex-direction: column;
   gap: 0.75rem;
   min-width: 0;
@@ -833,20 +867,11 @@ onBeforeUnmount(() => {
 
 .sidecard {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
   min-height: 0;
   padding: 0.75rem 0.875rem;
-}
-
-.sidecard--history {
-  flex: 1 1 0;
-  min-height: 5rem;
   overflow: hidden;
-}
-
-.sidecard--logs {
-  flex: none;
-  padding: 0.625rem 0.875rem;
 }
 
 .sidecard__head {
@@ -872,6 +897,7 @@ onBeforeUnmount(() => {
 
 .sidecard__toggle {
   display: flex;
+  flex: none;
   gap: 0.5rem;
   align-items: center;
   justify-content: space-between;
@@ -899,7 +925,7 @@ onBeforeUnmount(() => {
 /* 历史 */
 .hist {
   display: flex;
-  flex: 1;
+  flex: 1 1 0;
   flex-direction: column;
   gap: 0.25rem;
   min-height: 0;
@@ -943,8 +969,9 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-/* 状态与日志（展开时） */
+/* 状态与日志（占满卡片剩余高度、内部滚动） */
 .status {
+  flex: none;
   margin: 0.5rem 0 0.375rem;
   font-size: 0.8125rem;
   line-height: 1.6;
@@ -952,8 +979,8 @@ onBeforeUnmount(() => {
 }
 
 .logs {
-  /* 有最大高度（不超过可视区）、卡片内部滚动 */
-  max-height: clamp(6rem, 26vh, 16rem);
+  flex: 1 1 0;
+  min-height: 0;
   margin: 0;
   padding: 0.5rem;
   overflow-y: auto;
@@ -965,16 +992,5 @@ onBeforeUnmount(() => {
   word-break: break-all;
   background: var(--bg);
   border-radius: 0.375rem;
-}
-
-/* 窄屏：左侧占位让位给游戏画面，右侧收窄 */
-@media (max-width: 1500px) {
-  .live__side {
-    display: none;
-  }
-
-  .live__right {
-    flex-basis: clamp(13rem, 17vw, 15rem);
-  }
 }
 </style>

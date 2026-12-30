@@ -26,4 +26,6 @@ export interface ThemeState {
 export interface ThemeApi {
   get(): Promise<ThemeState>
   set(mode: ThemeMode): Promise<ThemeState>
+  /** 主进程广播主题变化（任一窗口切换主题后，其他窗口同步） */
+  onChanged(callback: (state: ThemeState) => void): () => void
 }

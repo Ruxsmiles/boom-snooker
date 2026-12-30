@@ -101,7 +101,13 @@ const api: {
   },
   theme: {
     get: (): Promise<ThemeState> => ipcRenderer.invoke('theme:get'),
-    set: (mode: ThemeMode): Promise<ThemeState> => ipcRenderer.invoke('theme:set', mode)
+    set: (mode: ThemeMode): Promise<ThemeState> => ipcRenderer.invoke('theme:set', mode),
+    onChanged: (callback: (state: ThemeState) => void): (() => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, state: ThemeState): void =>
+        callback(state)
+      ipcRenderer.on('theme:changed', handler)
+      return () => ipcRenderer.removeListener('theme:changed', handler)
+    }
   },
   auth: {
     get: (key: string): Promise<string | null> => ipcRenderer.invoke('auth:get', key),

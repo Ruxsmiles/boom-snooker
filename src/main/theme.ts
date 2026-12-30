@@ -1,4 +1,4 @@
-import { app, ipcMain, nativeTheme } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme } from 'electron'
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
@@ -47,6 +47,14 @@ function saveMode(mode: ThemeMode): void {
   }
 }
 
+/** 通知所有窗口主题已变（主窗口与练习窗口双向同步） */
+function broadcastTheme(): void {
+  const state = currentThemeState()
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('theme:changed', state)
+  }
+}
+
 export function currentThemeState(): ThemeState {
   return { mode: currentMode, effective: nativeTheme.shouldUseDarkColors ? 'dark' : 'light' }
 }
@@ -67,6 +75,7 @@ export function initTheme(): ThemeState {
     currentMode = mode
     nativeTheme.themeSource = mode
     saveMode(mode)
+    broadcastTheme()
     return currentThemeState()
   })
 

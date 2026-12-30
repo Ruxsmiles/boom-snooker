@@ -32,6 +32,12 @@ export function initTheme(): void {
   paint()
   media.addEventListener('change', paint)
 
+  // 任一窗口切换主题 → 主进程广播 → 本窗口同步（双向）
+  window.api.theme.onChanged((state) => {
+    mode.value = state.mode
+    paint()
+  })
+
   // 把「用户选的是哪一档」同步回来（只影响 UI 上的选中态）
   void window.api.theme
     .get()
