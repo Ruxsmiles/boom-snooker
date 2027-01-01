@@ -1,29 +1,37 @@
 /**
- * 游戏窗口相关：启动器自动化、找窗口、嵌入（SetParent）、转发游戏自带按钮、关游戏
+ * 游戏窗口相关：直接启动游戏并进入练习模式、找窗口、嵌入、转发游戏自带按钮、关游戏
  *
  * 这些操作 2026-12-29 都用真实游戏验证过：
- *   - 启动器对话框（#32770「请选择桌球类型」）子控件 ComboBox/Button 用 SendMessage 选择并点击即可
  *   - 嵌入：去边框样式 → SetParent(游戏, 宿主) → SetWindowPos 摆到占位区
  *   - 嵌入前游戏窗口若是前台窗口，游戏会自动隐藏自带的 26px 标题栏（干净的整幅球桌）；
  *     否则/或之后标题栏又出现时也不影响使用（球桌区域 712px 高）
  *   - 游戏标题栏按钮是真实的 Button 子窗口；即使被游戏隐藏，PostMessage(BM_CLICK) 仍有效
+ *   - 2027-01-02：不再经过旧第三方启动器（QQ2D桌球单机版.exe）——直接启动 PocketRPG.exe，
+ *     等它隐藏的主窗口出现后写入斯诺克类型并发送两条私有消息，游戏自己进入练习模式（见 enterPracticeMode）
  */
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import type { PracticeLaunchStage } from '@shared/types/practice'
-import { mainLog } from '../log'
 import * as W from './win32'
 
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-const LAUNCHER_EXE = 'QQ2D桌球单机版.exe'
 const GAME_EXE = 'PocketRPG.exe'
+const GAME_MAIN_CLASS = '#32770'
+/** 游戏主窗口里的隐藏按钮文字，用来在窗口还没显示时认出它 */
+const GAME_MARKER_BUTTON = 'REPLAY_F55'
+/** 旧启动器逆向得到的私有消息：先发 0x4CC 再发 0x4D3 进入单机练习模式（0x4D3 才是关键） */
+const WM_PRACTICE_READY = 0x4cc
+const WM_PRACTICE_START = 0x4d3
+/** PocketRPG.exe 无 ASLR，ImageBase 固定 0x400000；+0x2F5F8 是游戏类型：斯洛克 0x10 / 八球 5 / 九球 4 */
+const GAME_IMAGE_BASE = 0x400000
+const GAME_TYPE_RVA = 0x2f5f8
+const GAME_TYPE_SNOOKER = 0x10
 
-export function gameExecutables(gameDir: string): { launcher: string; game: string } {
+export function gameExecutables(gameDir: string): { game: string } {
   return {
-    launcher: join(gameDir, LAUNCHER_EXE),
     game: join(gameDir, 'PocketRPG', GAME_EXE)
   }
 }
@@ -32,18 +40,14 @@ export function findGamePids(): number[] {
   return W.findPids(GAME_EXE)
 }
 
-export function findLauncherPids(): number[] {
-  return W.findPids(LAUNCHER_EXE)
-}
-
-/** 找游戏主窗口：同 pid、可见、类名 #32770，取面积最大的那个（与旧 C# FindGameWindow 一致） */
+/** 找已显示的游戏主窗口：同 pid、可见、类名 #32770，取面积最大的那个（与旧 C# FindGameWindow 一致） */
 export function findGameWindow(pid: number): number {
   let best = 0
   let bestArea = 0
   W.enumWindows((h) => {
     if (W.getWindowPid(h) !== pid) return true
     if (!W.isWindowVisible(h)) return true
-    if (W.getClassName(h) !== '#32770') return true
+    if (W.getClassName(h) !== GAME_MAIN_CLASS) return true
     const r = W.getWindowRect(h)
     const area = (r.right - r.left) * (r.bottom - r.top)
     if (area > bestArea) {
@@ -55,18 +59,46 @@ export function findGameWindow(pid: number): number {
   return best
 }
 
-function findLauncherDialog(): number {
+/** 找游戏主窗口（未显示时也能找到）：同 pid、#32770 且里面有隐藏按钮 REPLAY_F55 */
+function findRawGameWindow(pid: number): number {
   let found = 0
   W.enumWindows((h) => {
-    if (W.getClassName(h) !== '#32770') return true
-    const title = W.getWindowText(h)
-    if (title.includes('请选择桌球类型')) {
+    if (W.getWindowPid(h) !== pid) return true
+    if (W.getClassName(h) !== GAME_MAIN_CLASS) return true
+    let isGame = false
+    W.enumChildWindows(h, (c) => {
+      if (
+        W.getClassName(c) === 'Button' &&
+        W.getWindowTextViaMessage(c).trim() === GAME_MARKER_BUTTON
+      ) {
+        isGame = true
+        return false
+      }
+      return true
+    })
+    if (isGame) {
       found = h
       return false
     }
     return true
   })
   return found
+}
+
+/** 写斯诺克类型并向游戏主窗口发私有消息：游戏从等待房间切到单机练习模式并显示窗口 */
+function enterPracticeMode(pid: number, hwnd: number): void {
+  const handle = W.openProcess(
+    W.PROCESS_VM_WRITE | W.PROCESS_VM_OPERATION | W.PROCESS_QUERY_INFORMATION,
+    pid
+  )
+  if (handle) {
+    const buf = Buffer.alloc(4)
+    buf.writeUInt32LE(GAME_TYPE_SNOOKER, 0)
+    W.writeProcessMemory(handle, GAME_IMAGE_BASE + GAME_TYPE_RVA, buf, 4)
+    W.closeHandle(handle)
+  }
+  W.sendMessage(hwnd, WM_PRACTICE_READY, 1, 0)
+  W.sendMessage(hwnd, WM_PRACTICE_START, 1, 0)
 }
 
 export interface LaunchResult {
@@ -79,13 +111,8 @@ export interface LaunchResult {
 export type StageFn = (stage: PracticeLaunchStage, message: string) => void
 
 /**
- * 启动游戏并直接进斯诺克：起启动器 → 等「请选择桌球类型」对话框 → 选 斯洛克(下标 0) → 点确定 →
- * 等 PocketRPG.exe 出现并找到它的主窗口。
- * 若游戏已经在跑：直接返回现有进程/窗口。
- */
-/**
  * 把某进程的所有可见顶层窗口标成工具窗口：任务栏和 Alt+Tab 里不再出现它的按钮。
- * 游戏的对话框挂上 owner 后本来就不进任务栏，但进程里还留着一个无 owner 的
+ * 游戏窗口挂上 owner 后本来就不进任务栏，但进程里还留着一个无 owner 的
  * 顶层小窗口（Afx 类，屏幕外 136×39），它的任务栏图标要靠这个去掉。
  */
 export function hideProcessTaskbarButtons(pid: number): void {
@@ -97,11 +124,28 @@ export function hideProcessTaskbarButtons(pid: number): void {
   for (const h of hwnds) W.makeToolWindow(h)
 }
 
+/**
+ * 启动游戏并直接进斯诺克：直接起 PocketRPG.exe（无参数，工作目录=游戏根目录）→
+ * 等它隐藏的主窗口出现（#32770 + 隐藏按钮 REPLAY_F55）→ 写类型 0x10 + 发两条私有消息 →
+ * 等窗口显示出来。若游戏已经在跑：进入/等待现有游戏的练习模式窗口。
+ */
 export async function launchSnooker(gameDir: string, onStage: StageFn): Promise<LaunchResult> {
   const existing = findGamePids()
   if (existing.length > 0) {
     const pid = existing[0]
     onStage('waiting-game', '检测到游戏已在运行，正在连接…')
+    let raw = 0
+    for (let i = 0; i < 60; i++) {
+      const hwnd = findGameWindow(pid)
+      if (hwnd) {
+        hideProcessTaskbarButtons(pid)
+        return { ok: true, pid, hwnd, message: '游戏已在运行' }
+      }
+      raw = findRawGameWindow(pid)
+      if (raw) break
+      await sleep(100)
+    }
+    if (raw) enterPracticeMode(pid, raw)
     for (let i = 0; i < 60; i++) {
       const hwnd = findGameWindow(pid)
       if (hwnd) {
@@ -113,110 +157,43 @@ export async function launchSnooker(gameDir: string, onStage: StageFn): Promise<
     return { ok: false, message: '游戏进程在运行，但找不到游戏窗口' }
   }
 
-  const { launcher, game } = gameExecutables(gameDir)
+  const { game } = gameExecutables(gameDir)
   onStage('launching', '正在打开游戏…')
+  let pid: number
   try {
-    const child = spawn(launcher, [], { cwd: gameDir, stdio: 'ignore', windowsHide: false })
+    const child = spawn(game, [], { cwd: gameDir, stdio: 'ignore', windowsHide: false })
     child.on('error', () => undefined)
+    child.unref()
+    pid = child.pid ?? 0
   } catch (error) {
     return {
       ok: false,
       message: '启动游戏失败：' + (error instanceof Error ? error.message : String(error))
     }
   }
-  void game
+  if (!pid) return { ok: false, message: '启动游戏失败：无法创建游戏进程' }
 
-  // 等对话框
-  onStage('waiting-dialog', '正在等待游戏启动对话框…')
-  let dlg = 0
+  // 等隐藏的游戏主窗口出现（约 0.3s）
+  onStage('waiting-game', '正在进入斯诺克练习模式…')
+  let raw = 0
+  for (let i = 0; i < 150; i++) {
+    raw = findRawGameWindow(pid)
+    if (raw) break
+    await sleep(100)
+  }
+  if (!raw) return { ok: false, pid, message: '游戏进程已启动，但没等到游戏窗口' }
+  enterPracticeMode(pid, raw)
+
+  // 等游戏自己把窗口显示出来
   for (let i = 0; i < 100; i++) {
-    await sleep(150)
-    if (findGamePids().length > 0) break
-    dlg = findLauncherDialog()
-    if (dlg) break
-  }
-
-  if (dlg) {
-    onStage('selecting', '正在选择斯诺克…')
-    // 启动器对话框本身也不要在任务栏露脸（从出现到点击确定只有一秒左右）
-    W.makeToolWindow(dlg)
-    await sleep(200)
-    // 「选斯洛克 → 点确定」的自动化：偶发一次点不下去（实测第二次启动时出现过），多试几轮、换着方式触发
-    for (let attempt = 1; attempt <= 6 && W.isWindow(dlg); attempt++) {
-      let combo = 0
-      let okBtn = 0
-      let okText = ''
-      W.enumChildWindows(dlg, (h) => {
-        const cls = W.getClassName(h)
-        if (cls === 'ComboBox') combo = h
-        if (cls === 'Button') {
-          const text = W.getWindowTextViaMessage(h)
-          if (text.startsWith('确定')) {
-            okBtn = h
-            okText = text
-          }
-        }
-        return true
-      })
-      if (attempt === 1) {
-        mainLog.info(
-          `practice 启动器对话框 0x${dlg.toString(16)}: combo=0x${combo.toString(16)} ok=0x${okBtn.toString(16)} (${okText})`
-        )
-      }
-      if (combo) {
-        W.sendMessage(combo, W.CB_SETCURSEL, 0, 0) // 0 = 斯洛克
-        const cid = W.getDlgCtrlId(combo)
-        W.sendMessage(dlg, W.WM_COMMAND, ((1 << 16) | (cid & 0xffff)) >>> 0, combo) // CBN_SELCHANGE
-        await sleep(250)
-      }
-      if (!okBtn) {
-        await sleep(250)
-        continue
-      }
-      if (attempt % 2 === 1) W.postMessage(okBtn, W.BM_CLICK, 0, 0)
-      else W.sendMessage(okBtn, W.BM_CLICK, 0, 0)
-      await sleep(350)
-      if (!W.isWindow(dlg)) break
-      // 最后几轮：直接给对话框发 IDOK 的 WM_COMMAND 兜底
-      if (attempt >= 4) {
-        W.postMessage(dlg, W.WM_COMMAND, 1, okBtn)
-        await sleep(350)
-      }
-    }
-    if (W.isWindow(dlg)) mainLog.warn('practice', '启动器对话框多次尝试后仍未关闭')
-  }
-
-  // 等 PocketRPG.exe 进程
-  onStage('waiting-game', '正在等待游戏窗口…')
-  let pid = 0
-  for (let i = 0; i < 120; i++) {
-    await sleep(150)
-    const pids = findGamePids()
-    if (pids.length > 0) {
-      pid = pids[0]
-      hideProcessTaskbarButtons(pid)
-      break
-    }
-  }
-  if (!pid) {
-    return {
-      ok: false,
-      message: dlg
-        ? '已点击确定，但游戏进程没有出现'
-        : '没有等到「请选择桌球类型」对话框，请手动启动游戏'
-    }
-  }
-
-  // 等主窗口
-  for (let i = 0; i < 160; i++) {
     const hwnd = findGameWindow(pid)
     if (hwnd) {
       hideProcessTaskbarButtons(pid)
       return { ok: true, pid, hwnd, message: '' }
     }
-    await sleep(150)
+    await sleep(100)
   }
-  return { ok: false, pid, message: '游戏进程已启动，但没等到游戏窗口' }
+  return { ok: false, pid, message: '游戏已启动，但窗口没有显示出来' }
 }
 
 /**
@@ -329,7 +306,7 @@ export function toggleGameSizeWindow(gameHwnd: number, buttons: GameButtons): bo
  * 而结束练习在先弹过我们自己的原生确认框了，这里的关闭是无条件执行的。
  */
 export async function closeGameProcesses(): Promise<void> {
-  for (const pid of [...findGamePids(), ...findLauncherPids()]) {
+  for (const pid of findGamePids()) {
     try {
       process.kill(pid)
     } catch {

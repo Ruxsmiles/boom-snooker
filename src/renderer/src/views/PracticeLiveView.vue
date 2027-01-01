@@ -347,9 +347,7 @@ const canRedo = computed(() => s.value.active && s.value.redo.length > 0)
 const canReset = computed(() => s.value.active && s.value.hasTable)
 const gameReady = computed(() => s.value.embedded)
 const sizeIcon = computed<IconName>(() => (s.value.gameWidth >= 1024 ? 'restore' : 'maximize'))
-const isLaunching = computed(() =>
-  ['launching', 'waiting-dialog', 'selecting', 'waiting-game'].includes(s.value.launchStage)
-)
+const isLaunching = computed(() => ['launching', 'waiting-game'].includes(s.value.launchStage))
 
 interface GamePlaceholder {
   title: string

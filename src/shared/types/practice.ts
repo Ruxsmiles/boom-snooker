@@ -19,8 +19,7 @@ export const GAME_BIG = { width: 1024, height: 738 } as const
 export const GAME_SMALL = { width: 800, height: 600 } as const
 
 /** 启动游戏的阶段（界面用来显示进度/失败原因） */
-export type PracticeLaunchStage =
-  'idle' | 'launching' | 'waiting-dialog' | 'selecting' | 'waiting-game' | 'done' | 'failed'
+export type PracticeLaunchStage = 'idle' | 'launching' | 'waiting-game' | 'done' | 'failed'
 
 /** 规则状态机快照（给界面画“目标 / 剩余红球”） */
 export interface PracticeRuleInfo {

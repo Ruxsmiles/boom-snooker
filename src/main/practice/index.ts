@@ -44,6 +44,8 @@ import * as W from './win32'
 /** 开发环境的本机游戏目录（打包版不用它：用安装包内置的 resources/game） */
 const DEV_GAME_DIR = 'E:\\防安全删除\\QQ2D桌球单机版\\QQ2Dzqdjb'
 const GAME_VERSION_MARKER = '.snooker-game-version'
+/** 内置游戏内容修订号：游戏文件内容变化（如替换干净启动器）时 +1，让旧 userData/game 重新复制 */
+const GAME_CONTENT_REV = 1
 
 const STATE_TICK_MS = 200
 const POINTER_TICK_MS = 33
@@ -128,23 +130,21 @@ function bundledGameDir(): string {
     : join(app.getAppPath(), 'resources', 'game')
 }
 
-function hasLauncher(dir: string): boolean {
-  return (
-    existsSync(join(dir, 'QQ2D桌球单机版.exe')) &&
-    existsSync(join(dir, 'PocketRPG', 'PocketRPG.exe'))
-  )
+/** 游戏本体是否齐全（不依赖第三方启动器：主进程直接启动 PocketRPG.exe） */
+function hasGameFiles(dir: string): boolean {
+  return existsSync(join(dir, 'PocketRPG', 'PocketRPG.exe'))
 }
 
 /** 找到可用的游戏来源目录 */
 function gameSourceDir(): string | null {
   if (app.isPackaged) {
     const bundled = bundledGameDir()
-    return hasLauncher(bundled) ? bundled : null
+    return hasGameFiles(bundled) ? bundled : null
   }
   // dev：优先本机原始游戏目录（开发机已有），没有再退回 resources/game
-  if (hasLauncher(DEV_GAME_DIR)) return DEV_GAME_DIR
+  if (hasGameFiles(DEV_GAME_DIR)) return DEV_GAME_DIR
   const bundled = bundledGameDir()
-  return hasLauncher(bundled) ? bundled : null
+  return hasGameFiles(bundled) ? bundled : null
 }
 
 /**
@@ -158,10 +158,10 @@ function prepareGameDir(): string | null {
   if (!app.isPackaged) return src
   const target = join(app.getPath('userData'), 'game')
   const marker = join(target, GAME_VERSION_MARKER)
-  const want = app.getVersion()
+  const want = `${app.getVersion()}-r${GAME_CONTENT_REV}`
   let ok: boolean
   try {
-    ok = readFileSync(marker, 'utf8').trim() === want && hasLauncher(target)
+    ok = readFileSync(marker, 'utf8').trim() === want && hasGameFiles(target)
   } catch {
     ok = false
   }
@@ -1462,7 +1462,7 @@ export function shutdownPractice(): void {
     cleanupSession(s)
     s.closing = true
   }
-  for (const pid of [...G.findGamePids(), ...G.findLauncherPids()]) {
+  for (const pid of G.findGamePids()) {
     try {
       process.kill(pid)
     } catch {
