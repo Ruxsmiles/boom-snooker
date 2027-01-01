@@ -576,10 +576,34 @@ function onEngineTrajectory(s: Session, data: ShotTrajectoryData): void {
 
 function ensureRuleOffForAdvanced(s: Session): void {
   if (!s.engine.ruleEnabledValue) return
-  const prefs = getPreferences()
-  updatePreferences({ practice: { ...prefs.practice, ruleEnabled: false } })
+  // 只关本次会话的规则模拟，不改偏好：每次启动练习窗口默认仍是规则开
   s.engine.setRuleEnabled(false)
   s.engine.addLog('规则模拟已自动关闭')
+}
+
+function setPlaceEnabledInternal(s: Session, enabled: boolean): void {
+  const a = s.advanced
+  if (a.placeMode === enabled) return
+  a.placeMode = enabled
+  s.placeSelectedSlot = null
+  s.engine.addLog(enabled ? '自由摆球：开启' : '自由摆球：关闭')
+}
+
+function setTrajectoryEnabledInternal(s: Session, enabled: boolean): void {
+  const a = s.advanced
+  if (a.trajectoryEnabled === enabled) return
+  a.trajectoryEnabled = enabled
+  if (!enabled) clearTrajectoriesInternal(s)
+  s.engine.addLog(enabled ? '轨迹绘制：开启' : '轨迹绘制：关闭（已清除所有轨迹）')
+  s.engine.setTrajectoryOptions(a.trajectoryEnabled, a.recordCue, a.recordTarget)
+}
+
+function setAngleEnabledInternal(s: Session, enabled: boolean): void {
+  const a = s.advanced
+  if (a.angleEnabled === enabled) return
+  a.angleEnabled = enabled
+  if (!enabled) s.angleStartAngle = null
+  s.engine.addLog(enabled ? '角度测量：开启' : '角度测量：关闭')
 }
 
 function applyAdvancedPatch(s: Session, patch: PracticeAdvancedPatch): void {
@@ -590,23 +614,30 @@ function applyAdvancedPatch(s: Session, patch: PracticeAdvancedPatch): void {
     (patch.angleEnabled === true && !a.angleEnabled)
   if (enabling) ensureRuleOffForAdvanced(s)
 
+  // 自由摆球 / 轨迹绘制 / 角度测量三者互斥：开启一个时自动关掉另外两个
   if (typeof patch.placeMode === 'boolean' && patch.placeMode !== a.placeMode) {
-    a.placeMode = patch.placeMode
-    s.placeSelectedSlot = null
-    s.engine.addLog(patch.placeMode ? '自由摆球：开启' : '自由摆球：关闭')
+    if (patch.placeMode) {
+      setTrajectoryEnabledInternal(s, false)
+      setAngleEnabledInternal(s, false)
+    }
+    setPlaceEnabledInternal(s, patch.placeMode)
   }
   if (
     typeof patch.trajectoryEnabled === 'boolean' &&
     patch.trajectoryEnabled !== a.trajectoryEnabled
   ) {
-    a.trajectoryEnabled = patch.trajectoryEnabled
-    if (!a.trajectoryEnabled) clearTrajectoriesInternal(s)
-    s.engine.addLog(patch.trajectoryEnabled ? '轨迹绘制：开启' : '轨迹绘制：关闭（已清除所有轨迹）')
+    if (patch.trajectoryEnabled) {
+      setPlaceEnabledInternal(s, false)
+      setAngleEnabledInternal(s, false)
+    }
+    setTrajectoryEnabledInternal(s, patch.trajectoryEnabled)
   }
   if (typeof patch.angleEnabled === 'boolean' && patch.angleEnabled !== a.angleEnabled) {
-    a.angleEnabled = patch.angleEnabled
-    if (!a.angleEnabled) s.angleStartAngle = null
-    s.engine.addLog(patch.angleEnabled ? '角度测量：开启' : '角度测量：关闭')
+    if (patch.angleEnabled) {
+      setPlaceEnabledInternal(s, false)
+      setTrajectoryEnabledInternal(s, false)
+    }
+    setAngleEnabledInternal(s, patch.angleEnabled)
   }
 
   let prefsDirty = false
@@ -1313,11 +1344,16 @@ async function startPractice(): Promise<PracticeState> {
     return st
   }
 
-  const prefs = getPreferences().practice
+  const prefsAll = getPreferences()
+  const prefs = prefsAll.practice
+  if (!prefs.ruleEnabled) {
+    // 启动练习窗口时规则模拟默认开启（上一轮被高级功能自动关掉的不沿用）
+    updatePreferences({ practice: { ...prefs, ruleEnabled: true } })
+  }
   const win = createPracticeWindow()
   const hostHwnd = readHwnd(win)
   const engine = new PracticeEngine()
-  engine.setRuleEnabled(prefs.ruleEnabled)
+  engine.setRuleEnabled(true)
 
   const s: Session = {
     window: win,

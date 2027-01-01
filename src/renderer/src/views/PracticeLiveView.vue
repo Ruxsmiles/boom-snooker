@@ -5,8 +5,8 @@
  * 三列网格：左右两列等宽；中间列宽 = 当前游戏画面宽度（大 1024 / 小 800）。
  * 标题栏横跨中、右两列；游戏窗口（以及它上、下的两张卡片）在整个窗口水平居中。
  *   - 左列：数据面板占位（全高）
- *   - 中列：游戏控制卡（左上规则模拟开关；右上球杆动画 + 实体球；按钮行靠右）→ 游戏占位 → 底部高级功能卡片（球局/轨迹/角度）
- *   - 右列：历史记录 / 状态与日志，上下平分高度，默认都展开
+ *   - 中列：游戏控制卡（左上规则模拟开关；右上球杆动画 + 实体球；按钮行靠右）→ 游戏占位 → 状态与日志
+ *   - 右列：高级功能（球局/轨迹/角度全部展开）/ 历史记录，上下平分高度
  * #game-area 仍是游戏窗口的占位区：量出 DOM 矩形×dpr 报给主进程，游戏窗口是主进程挂到本窗口名下的
  * 归属顶层窗口，贴着占位区显示。
  */
@@ -70,10 +70,8 @@ function onRuleChange(value: string | number | boolean): void {
   void practice.setRule(Boolean(value))
 }
 
-/* ────────────────────────── 底部卡片：高级功能（球局 / 轨迹 / 角度） ────────────────────────── */
+/* ────────────────────────── 右侧高级功能卡片（球局 / 轨迹 / 角度，全部展开） ────────────────────────── */
 
-type AdvTab = 'layout' | 'trajectory' | 'angle'
-const advTab = ref<AdvTab>('layout')
 const advActive = computed(
   () =>
     s.value.advanced.placeMode ||
@@ -107,22 +105,6 @@ function showAdvMessage(kind: 'ok' | 'err', text: string): void {
     advMessage.value = null
   }, 3500)
 }
-
-const advTip = computed(() => {
-  if (advMessage.value) return advMessage.value.text
-  const a = s.value.advanced
-  if (advTab.value === 'layout') {
-    if (a.placeMode) return '点击球选中 → 点击落点放下；右键取消选中/退出'
-    return '选择球局后点加载；开启自由摆球可手动移动任意球'
-  }
-  if (advTab.value === 'trajectory') {
-    return `每杆颜色用于目标球，母球颜色单独设置；保留最近 6 杆（已有 ${a.trajectoryCount} 杆）`
-  }
-  if (a.angleHotkeyError) return a.angleHotkeyError
-  return a.angleEnabled
-    ? `光标在球桌内按 ${a.angleHotkey} 记录起始线，移动光标显示夹角`
-    : '开启后在球桌内按快捷键记录起始线，移动光标实时显示夹角'
-})
 
 function onAdvancedToggle(
   key: 'placeMode' | 'trajectoryEnabled' | 'angleEnabled',
@@ -412,10 +394,9 @@ const historyRows = computed<HistoryRow[]>(() => {
   return rows
 })
 
-/* ────────────────────────── 状态与日志（默认展开，卡片内部滚动） ────────────────────────── */
+/* ────────────────────────── 状态与日志（游戏窗口下方，内部滚动） ────────────────────────── */
 
 const logsRef = ref<HTMLElement | null>(null)
-const logsOpen = ref(true)
 watch(
   () => s.value.logs[s.value.logs.length - 1],
   async () => {
@@ -618,52 +599,49 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <section class="adv card">
-        <div class="adv__bar">
-          <div class="adv__tabs" role="tablist">
-            <button
-              class="adv__tab"
-              :class="{ 'is-active': advTab === 'layout' }"
-              type="button"
-              @click="advTab = 'layout'"
-            >
-              球局
-            </button>
-            <button
-              class="adv__tab"
-              :class="{ 'is-active': advTab === 'trajectory' }"
-              type="button"
-              @click="advTab = 'trajectory'"
-            >
-              轨迹
-            </button>
-            <button
-              class="adv__tab"
-              :class="{ 'is-active': advTab === 'angle' }"
-              type="button"
-              @click="advTab = 'angle'"
-            >
-              角度
-            </button>
-          </div>
-          <span class="adv__tip" :class="{ 'is-err': advMessage?.kind === 'err' }">
-            {{ advTip }}
-          </span>
+      <section class="console card">
+        <div class="console__head">
+          <span class="sidecard__title">状态与日志</span>
+          <span class="console__status" :title="s.status">{{ s.status }}</span>
+        </div>
+        <pre ref="logsRef" class="console__logs">{{ s.logs.join('\n') }}</pre>
+      </section>
+    </main>
+
+    <!-- 右列：高级功能（上）/ 历史记录（下），上下平分 -->
+    <aside class="live__right">
+      <section class="sidecard card adv">
+        <div class="sidecard__head">
+          <span class="sidecard__title">高级功能</span>
+          <span class="sidecard__meta">与规则模拟互斥 · 三项工具互斥</span>
         </div>
 
-        <div class="adv__body">
-          <template v-if="advTab === 'layout'">
-            <template v-if="layoutEdit">
-              <template v-if="layoutEdit.mode === 'delete'">
+        <!-- 球局 -->
+        <div class="adv__group">
+          <div class="adv__group-head">
+            <span class="adv__group-title">球局</span>
+            <label class="adv__check">
+              <span>自由摆球</span>
+              <el-switch
+                :model-value="s.advanced.placeMode"
+                @change="(v) => onAdvancedToggle('placeMode', v)"
+              />
+            </label>
+          </div>
+          <template v-if="layoutEdit">
+            <template v-if="layoutEdit.mode === 'delete'">
+              <div class="adv__row">
                 <span class="adv__label">删除球局「{{ selectedLayout?.name }}」？</span>
                 <button class="adv-btn adv-btn--danger" type="button" @click="confirmLayoutEdit">
                   删除
                 </button>
                 <button class="adv-btn" type="button" @click="layoutEdit = null">取消</button>
-              </template>
-              <template v-else>
+              </div>
+            </template>
+            <template v-else>
+              <div class="adv__row">
                 <span class="adv__label">
-                  {{ layoutEdit.mode === 'save' ? '保存当前球局为：' : '重命名为：' }}
+                  {{ layoutEdit.mode === 'save' ? '保存为：' : '重命名为：' }}
                 </span>
                 <input
                   ref="layoutInputEl"
@@ -677,76 +655,78 @@ onBeforeUnmount(() => {
                   确定
                 </button>
                 <button class="adv-btn" type="button" @click="layoutEdit = null">取消</button>
-              </template>
-            </template>
-            <template v-else>
-              <label class="adv__check">
-                <span>自由摆球</span>
-                <el-switch
-                  :model-value="s.advanced.placeMode"
-                  @change="(v) => onAdvancedToggle('placeMode', v)"
-                />
-              </label>
-              <span class="adv__sep" aria-hidden="true" />
-              <button
-                class="adv-nav"
-                type="button"
-                aria-label="上一个球局"
-                :disabled="s.layouts.length === 0"
-                @click="stepLayout(-1)"
-              >
-                ‹
-              </button>
-              <span class="adv__value" :title="selectedLayout?.name || ''">
-                {{ selectedLayout?.name || '暂无球局' }}
-              </span>
-              <button
-                class="adv-nav"
-                type="button"
-                aria-label="下一个球局"
-                :disabled="s.layouts.length === 0"
-                @click="stepLayout(1)"
-              >
-                ›
-              </button>
-              <button
-                class="adv-btn"
-                type="button"
-                :disabled="!selectedLayout || !gameReady"
-                @click="onLoadLayout"
-              >
-                加载
-              </button>
-              <button class="adv-btn" type="button" :disabled="!gameReady" @click="openSaveLayout">
-                保存
-              </button>
-              <button
-                class="adv-btn"
-                type="button"
-                :disabled="!selectedLayout || selectedLayout.builtin"
-                @click="openRenameLayout"
-              >
-                改名
-              </button>
-              <button
-                class="adv-btn"
-                type="button"
-                :disabled="!selectedLayout || selectedLayout.builtin"
-                @click="openDeleteLayout"
-              >
-                删除
-              </button>
+              </div>
             </template>
           </template>
+          <div v-else class="adv__row">
+            <button
+              class="adv-nav"
+              type="button"
+              aria-label="上一个球局"
+              :disabled="s.layouts.length === 0"
+              @click="stepLayout(-1)"
+            >
+              ‹
+            </button>
+            <span class="adv__value" :title="selectedLayout?.name || ''">
+              {{ selectedLayout?.name || '暂无球局' }}
+            </span>
+            <button
+              class="adv-nav"
+              type="button"
+              aria-label="下一个球局"
+              :disabled="s.layouts.length === 0"
+              @click="stepLayout(1)"
+            >
+              ›
+            </button>
+            <button
+              class="adv-btn"
+              type="button"
+              :disabled="!selectedLayout || !gameReady"
+              @click="onLoadLayout"
+            >
+              加载
+            </button>
+            <button class="adv-btn" type="button" :disabled="!gameReady" @click="openSaveLayout">
+              保存
+            </button>
+            <button
+              class="adv-btn"
+              type="button"
+              :disabled="!selectedLayout || selectedLayout.builtin"
+              @click="openRenameLayout"
+            >
+              改名
+            </button>
+            <button
+              class="adv-btn"
+              type="button"
+              :disabled="!selectedLayout || selectedLayout.builtin"
+              @click="openDeleteLayout"
+            >
+              删除
+            </button>
+          </div>
+          <p class="adv__hint">
+            {{
+              s.advanced.placeMode
+                ? '点击球选中 → 点击落点放下；右键取消选中/退出'
+                : '加载球局或摆球前，规则模拟会自动关闭'
+            }}
+          </p>
+        </div>
 
-          <template v-else-if="advTab === 'trajectory'">
-            <label class="adv__check">
-              <span>轨迹绘制</span>
-              <el-switch
-                :model-value="s.advanced.trajectoryEnabled"
-                @change="(v) => onAdvancedToggle('trajectoryEnabled', v)"
-              />
-            </label>
+        <!-- 轨迹绘制 -->
+        <div class="adv__group">
+          <div class="adv__group-head">
+            <span class="adv__group-title">轨迹绘制</span>
+            <el-switch
+              :model-value="s.advanced.trajectoryEnabled"
+              @change="(v) => onAdvancedToggle('trajectoryEnabled', v)"
+            />
+          </div>
+          <div class="adv__row">
             <label class="adv__option">
               <input
                 type="checkbox"
@@ -763,7 +743,8 @@ onBeforeUnmount(() => {
               />
               <span>目标球轨迹</span>
             </label>
-            <span class="adv__sep" aria-hidden="true" />
+          </div>
+          <div class="adv__row">
             <label class="adv__color">
               <span>每杆颜色</span>
               <input
@@ -788,17 +769,23 @@ onBeforeUnmount(() => {
             >
               清除轨迹
             </button>
-          </template>
+          </div>
+          <p class="adv__hint">
+            保留最近 6 杆（已有
+            {{ s.advanced.trajectoryCount }} 杆）；关闭会清除全部轨迹（撤销/重做不清除）
+          </p>
+        </div>
 
-          <template v-else>
-            <label class="adv__check">
-              <span>角度测量</span>
-              <el-switch
-                :model-value="s.advanced.angleEnabled"
-                @change="(v) => onAdvancedToggle('angleEnabled', v)"
-              />
-            </label>
-            <span class="adv__sep" aria-hidden="true" />
+        <!-- 角度测量 -->
+        <div class="adv__group">
+          <div class="adv__group-head">
+            <span class="adv__group-title">角度测量</span>
+            <el-switch
+              :model-value="s.advanced.angleEnabled"
+              @change="(v) => onAdvancedToggle('angleEnabled', v)"
+            />
+          </div>
+          <div class="adv__row">
             <span class="adv__label">快捷键</span>
             <template v-if="!angleCapturing">
               <button
@@ -814,13 +801,20 @@ onBeforeUnmount(() => {
               <span class="adv__capture">请按下新快捷键…</span>
               <button class="adv-btn" type="button" @click="stopCaptureHotkey">取消</button>
             </template>
-          </template>
+            <span class="adv__hint adv__hint--inline">
+              球桌内按快捷键记录起始线，移动光标显示夹角
+            </span>
+          </div>
+          <p v-if="s.advanced.angleHotkeyError" class="adv__hint adv__hint--err">
+            {{ s.advanced.angleHotkeyError }}
+          </p>
         </div>
-      </section>
-    </main>
 
-    <!-- 右列：历史记录 / 状态与日志（上下平分，默认都展开） -->
-    <aside class="live__right">
+        <p v-if="advMessage" class="adv__message" :class="{ 'is-err': advMessage.kind === 'err' }">
+          {{ advMessage.text }}
+        </p>
+      </section>
+
       <section class="sidecard card">
         <div class="sidecard__head">
           <span class="sidecard__title">历史记录</span>
@@ -841,24 +835,6 @@ onBeforeUnmount(() => {
             <span class="hist__text">{{ row.text }}</span>
           </li>
         </ul>
-      </section>
-
-      <section class="sidecard card">
-        <button
-          class="sidecard__toggle"
-          type="button"
-          :aria-expanded="logsOpen"
-          @click="logsOpen = !logsOpen"
-        >
-          <span class="sidecard__title">状态与日志</span>
-          <span class="sidecard__chevron" :class="{ 'is-open': logsOpen }" aria-hidden="true"
-            >▾</span
-          >
-        </button>
-        <template v-if="logsOpen">
-          <p class="status">{{ s.status }}</p>
-          <pre ref="logsRef" class="logs">{{ s.logs.join('\n') }}</pre>
-        </template>
       </section>
     </aside>
   </div>
@@ -1289,9 +1265,9 @@ onBeforeUnmount(() => {
   color: var(--danger);
 }
 
-/* ────────────────────────── 底部高级功能卡片（球局 / 轨迹 / 角度） ────────────────────────── */
+/* ────────────────────────── 状态与日志（游戏窗口下方） ────────────────────────── */
 
-.adv {
+.console {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
@@ -1301,67 +1277,125 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-.adv__bar {
+.console__head {
   display: flex;
   flex: none;
   gap: 0.75rem;
   align-items: center;
-  min-height: 1.5rem;
+  min-width: 0;
 }
 
-.adv__tabs {
-  display: flex;
-  flex: none;
-  gap: 0.25rem;
-}
-
-.adv__tab {
-  padding: 0.125rem 0.625rem;
-  font: inherit;
-  font-size: 0.8125rem;
-  line-height: 1.5;
-  color: var(--text-2);
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-  border-radius: 999px;
-  transition:
-    background-color var(--transition-fast),
-    color var(--transition-fast);
-}
-
-.adv__tab:hover {
-  color: var(--text-1);
-  background: var(--surface-2);
-}
-
-.adv__tab.is-active {
-  color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
-}
-
-.adv__tip {
+.console__status {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   font-size: 0.75rem;
-  color: var(--text-3);
-  text-align: right;
+  color: var(--text-2);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.adv__tip.is-err {
-  color: var(--danger);
+.console__logs {
+  flex: 1 1 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0.375rem 0.5rem;
+  overflow-y: auto;
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 0.7rem;
+  line-height: 1.5;
+  color: var(--text-3);
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: var(--bg);
+  border-radius: 0.375rem;
 }
 
-.adv__body {
+/* ────────────────────────── 右列：高级功能（上）/ 历史记录（下） ────────────────────────── */
+
+.live__right {
+  display: flex;
+  grid-row: 2;
+  grid-column: 3;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+  min-height: 0;
+}
+
+.sidecard {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0.75rem 0.875rem;
+  overflow: hidden;
+}
+
+.sidecard__head {
   display: flex;
   flex: none;
-  flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
-  min-height: 2.125rem;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+
+.sidecard__title {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  letter-spacing: 0.04em;
+}
+
+.sidecard__meta {
+  font-size: 0.75rem;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 高级功能（球局 / 轨迹 / 角度，全部展开） */
+.adv {
+  gap: 0.125rem;
+}
+
+.adv__group {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.sidecard__head + .adv__group {
+  padding-top: 0;
+}
+
+.adv__group:last-of-type {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.adv__group-head {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 1.5rem;
+}
+
+.adv__group-title {
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  letter-spacing: 0.04em;
+}
+
+.adv__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  align-items: center;
+  min-height: 1.75rem;
 }
 
 .adv__check {
@@ -1391,14 +1425,6 @@ onBeforeUnmount(() => {
   accent-color: var(--primary);
 }
 
-.adv__sep {
-  flex: none;
-  width: 1px;
-  height: 1.25rem;
-  margin-inline: 0.125rem;
-  background: var(--border);
-}
-
 .adv__label {
   font-size: 0.75rem;
   color: var(--text-2);
@@ -1406,8 +1432,8 @@ onBeforeUnmount(() => {
 }
 
 .adv__value {
-  min-width: 7rem;
-  max-width: 11rem;
+  min-width: 6rem;
+  max-width: 9rem;
   padding: 0 0.25rem;
   overflow: hidden;
   font-size: 0.8125rem;
@@ -1415,6 +1441,33 @@ onBeforeUnmount(() => {
   text-align: center;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.adv__hint {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.adv__hint--inline {
+  flex: 1 1 6rem;
+  min-width: 0;
+}
+
+.adv__hint--err {
+  color: var(--danger);
+}
+
+.adv__message {
+  flex: none;
+  margin: 0.25rem 0 0;
+  font-size: 0.75rem;
+  color: var(--success);
+}
+
+.adv__message.is-err {
+  color: var(--danger);
 }
 
 .adv-nav {
@@ -1452,7 +1505,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   min-height: 1.75rem;
-  padding: 0.125rem 0.625rem;
+  padding: 0.125rem 0.5rem;
   font: inherit;
   font-size: 0.75rem;
   line-height: 1.2;
@@ -1510,7 +1563,10 @@ onBeforeUnmount(() => {
 }
 
 .adv__input {
-  width: 11rem;
+  flex: 1 1 7rem;
+  width: 9rem;
+  min-width: 6rem;
+  max-width: 11rem;
   height: 1.75rem;
   padding: 0 0.5rem;
   font: inherit;
@@ -1545,76 +1601,7 @@ onBeforeUnmount(() => {
   border-radius: 0.375rem;
 }
 
-/* ────────────────────────── 右列：两卡上下平分 ────────────────────────── */
-
-.live__right {
-  display: flex;
-  grid-row: 2;
-  grid-column: 3;
-  flex-direction: column;
-  gap: 0.75rem;
-  min-width: 0;
-  min-height: 0;
-}
-
-.sidecard {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  min-height: 0;
-  padding: 0.75rem 0.875rem;
-  overflow: hidden;
-}
-
-.sidecard__head {
-  display: flex;
-  flex: none;
-  gap: 0.5rem;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 0.5rem;
-}
-
-.sidecard__title {
-  font-size: 0.8125rem;
-  color: var(--text-2);
-  letter-spacing: 0.04em;
-}
-
-.sidecard__meta {
-  font-size: 0.75rem;
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.sidecard__toggle {
-  display: flex;
-  flex: none;
-  gap: 0.5rem;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-}
-
-.sidecard__chevron {
-  display: inline-block;
-  font-size: 0.75rem;
-  color: var(--text-3);
-  transition: transform 0.15s ease;
-}
-
-.sidecard__chevron.is-open {
-  transform: rotate(180deg);
-}
-
-/* 历史 */
+/* 历史（右列下方） */
 .hist {
   display: flex;
   flex: 1 1 0;
@@ -1659,30 +1646,5 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* 状态与日志（占满卡片剩余高度、内部滚动） */
-.status {
-  flex: none;
-  margin: 0.5rem 0 0.375rem;
-  font-size: 0.8125rem;
-  line-height: 1.6;
-  color: var(--text-2);
-}
-
-.logs {
-  flex: 1 1 0;
-  min-height: 0;
-  margin: 0;
-  padding: 0.5rem;
-  overflow-y: auto;
-  font-family: Consolas, 'Courier New', monospace;
-  font-size: 0.7rem;
-  line-height: 1.55;
-  color: var(--text-3);
-  white-space: pre-wrap;
-  word-break: break-all;
-  background: var(--bg);
-  border-radius: 0.375rem;
 }
 </style>
