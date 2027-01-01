@@ -37,6 +37,7 @@ const INITIAL: PracticeState = {
     placeMode: false,
     trajectoryEnabled: false,
     recordCue: true,
+    recordCueAfterContact: true,
     recordTarget: true,
     shotColor: '#ffd54f',
     cueColor: '#40c4ff',

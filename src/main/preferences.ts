@@ -49,6 +49,7 @@ const DEFAULTS: AppPreferences = {
   practice: {
     ruleEnabled: true,
     recordCue: true,
+    recordCueAfterContact: true,
     recordTarget: true,
     shotColor: '#ffd54f',
     cueColor: '#40c4ff',
@@ -84,6 +85,10 @@ function normalizePractice(raw: unknown, fallback: PracticePreferences): Practic
   return {
     ruleEnabled: typeof value.ruleEnabled === 'boolean' ? value.ruleEnabled : fallback.ruleEnabled,
     recordCue: typeof value.recordCue === 'boolean' ? value.recordCue : fallback.recordCue,
+    recordCueAfterContact:
+      typeof value.recordCueAfterContact === 'boolean'
+        ? value.recordCueAfterContact
+        : fallback.recordCueAfterContact,
     recordTarget:
       typeof value.recordTarget === 'boolean' ? value.recordTarget : fallback.recordTarget,
     shotColor: isHexColor(value.shotColor) ? value.shotColor : fallback.shotColor,

@@ -63,6 +63,7 @@ interface AdvancedRuntime {
   placeMode: boolean
   trajectoryEnabled: boolean
   recordCue: boolean
+  recordCueAfterContact: boolean
   recordTarget: boolean
   shotColor: string
   cueColor: string
@@ -186,6 +187,7 @@ function defaultAdvancedFromPrefs(): PracticeAdvancedState {
     placeMode: false,
     trajectoryEnabled: false,
     recordCue: p.recordCue,
+    recordCueAfterContact: p.recordCueAfterContact,
     recordTarget: p.recordTarget,
     shotColor: p.shotColor,
     cueColor: p.cueColor,
@@ -203,6 +205,7 @@ function buildAdvancedState(s: Session): PracticeAdvancedState {
     placeMode: a.placeMode,
     trajectoryEnabled: a.trajectoryEnabled,
     recordCue: a.recordCue,
+    recordCueAfterContact: a.recordCueAfterContact,
     recordTarget: a.recordTarget,
     shotColor: a.shotColor,
     cueColor: a.cueColor,
@@ -595,7 +598,12 @@ function setTrajectoryEnabledInternal(s: Session, enabled: boolean): void {
   a.trajectoryEnabled = enabled
   if (!enabled) clearTrajectoriesInternal(s)
   s.engine.addLog(enabled ? '轨迹绘制：开启' : '轨迹绘制：关闭（已清除所有轨迹）')
-  s.engine.setTrajectoryOptions(a.trajectoryEnabled, a.recordCue, a.recordTarget)
+  s.engine.setTrajectoryOptions(
+    a.trajectoryEnabled,
+    a.recordCue,
+    a.recordCueAfterContact,
+    a.recordTarget
+  )
 }
 
 function setAngleEnabledInternal(s: Session, enabled: boolean): void {
@@ -614,7 +622,7 @@ function applyAdvancedPatch(s: Session, patch: PracticeAdvancedPatch): void {
     (patch.angleEnabled === true && !a.angleEnabled)
   if (enabling) ensureRuleOffForAdvanced(s)
 
-  // 自由摆球 / 轨迹绘制 / 角度测量三者互斥：开启一个时自动关掉另外两个
+  // 自由摆球与轨迹绘制/角度测量互斥（摆球时关掉另外两项）；轨迹绘制与角度测量可以同时开
   if (typeof patch.placeMode === 'boolean' && patch.placeMode !== a.placeMode) {
     if (patch.placeMode) {
       setTrajectoryEnabledInternal(s, false)
@@ -628,14 +636,12 @@ function applyAdvancedPatch(s: Session, patch: PracticeAdvancedPatch): void {
   ) {
     if (patch.trajectoryEnabled) {
       setPlaceEnabledInternal(s, false)
-      setAngleEnabledInternal(s, false)
     }
     setTrajectoryEnabledInternal(s, patch.trajectoryEnabled)
   }
   if (typeof patch.angleEnabled === 'boolean' && patch.angleEnabled !== a.angleEnabled) {
     if (patch.angleEnabled) {
       setPlaceEnabledInternal(s, false)
-      setTrajectoryEnabledInternal(s, false)
     }
     setAngleEnabledInternal(s, patch.angleEnabled)
   }
@@ -643,6 +649,13 @@ function applyAdvancedPatch(s: Session, patch: PracticeAdvancedPatch): void {
   let prefsDirty = false
   if (typeof patch.recordCue === 'boolean' && patch.recordCue !== a.recordCue) {
     a.recordCue = patch.recordCue
+    prefsDirty = true
+  }
+  if (
+    typeof patch.recordCueAfterContact === 'boolean' &&
+    patch.recordCueAfterContact !== a.recordCueAfterContact
+  ) {
+    a.recordCueAfterContact = patch.recordCueAfterContact
     prefsDirty = true
   }
   if (typeof patch.recordTarget === 'boolean' && patch.recordTarget !== a.recordTarget) {
@@ -663,13 +676,19 @@ function applyAdvancedPatch(s: Session, patch: PracticeAdvancedPatch): void {
       practice: {
         ...prefs,
         recordCue: a.recordCue,
+        recordCueAfterContact: a.recordCueAfterContact,
         recordTarget: a.recordTarget,
         shotColor: a.shotColor,
         cueColor: a.cueColor
       }
     })
   }
-  s.engine.setTrajectoryOptions(a.trajectoryEnabled, a.recordCue, a.recordTarget)
+  s.engine.setTrajectoryOptions(
+    a.trajectoryEnabled,
+    a.recordCue,
+    a.recordCueAfterContact,
+    a.recordTarget
+  )
   pushOverlayPointer(s)
   syncOverlayWindow(s)
 }
@@ -1386,6 +1405,7 @@ async function startPractice(): Promise<PracticeState> {
       placeMode: false,
       trajectoryEnabled: false,
       recordCue: prefs.recordCue,
+      recordCueAfterContact: prefs.recordCueAfterContact,
       recordTarget: prefs.recordTarget,
       shotColor: prefs.shotColor,
       cueColor: prefs.cueColor,
@@ -1404,7 +1424,12 @@ async function startPractice(): Promise<PracticeState> {
   }
   session = s
   engine.onTrajectory = (data) => onEngineTrajectory(s, data)
-  engine.setTrajectoryOptions(false, prefs.recordCue, prefs.recordTarget)
+  engine.setTrajectoryOptions(
+    false,
+    prefs.recordCue,
+    prefs.recordCueAfterContact,
+    prefs.recordTarget
+  )
   engine.start()
   s.overlay = createOverlayWindow(s)
   registerShortcuts(s)

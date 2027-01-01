@@ -40,6 +40,8 @@ export interface PracticePreferences {
   ruleEnabled: boolean
   /** 轨迹：是否记录母球轨迹 */
   recordCue: boolean
+  /** 轨迹：是否记录母球碰球后的运动轨迹（关掉只画到第一次碰球处） */
+  recordCueAfterContact: boolean
   /** 轨迹：是否记录母球碰到的第一颗目标球轨迹 */
   recordTarget: boolean
   /** 轨迹：每杆颜色（目标球轨迹 / 新一杆的「每杆颜色」） */
@@ -55,6 +57,7 @@ export interface PracticeAdvancedState {
   placeMode: boolean
   trajectoryEnabled: boolean
   recordCue: boolean
+  recordCueAfterContact: boolean
   recordTarget: boolean
   shotColor: string
   cueColor: string
@@ -71,6 +74,7 @@ export interface PracticeAdvancedPatch {
   placeMode?: boolean
   trajectoryEnabled?: boolean
   recordCue?: boolean
+  recordCueAfterContact?: boolean
   recordTarget?: boolean
   shotColor?: string
   cueColor?: string

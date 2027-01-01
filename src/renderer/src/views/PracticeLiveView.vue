@@ -113,7 +113,10 @@ function onAdvancedToggle(
   void practice.setAdvanced({ [key]: Boolean(value) } as PracticeAdvancedPatch)
 }
 
-function onRecordToggle(key: 'recordCue' | 'recordTarget', event: Event): void {
+function onRecordToggle(
+  key: 'recordCue' | 'recordCueAfterContact' | 'recordTarget',
+  event: Event
+): void {
   const checked = (event.target as HTMLInputElement).checked
   void practice.setAdvanced({ [key]: checked })
 }
@@ -613,7 +616,7 @@ onBeforeUnmount(() => {
       <section class="sidecard card adv">
         <div class="sidecard__head">
           <span class="sidecard__title">高级功能</span>
-          <span class="sidecard__meta">与规则模拟互斥 · 三项工具互斥</span>
+          <span class="sidecard__meta">与规则模拟互斥 · 摆球与轨迹/角度互斥</span>
         </div>
 
         <!-- 球局 -->
@@ -734,6 +737,14 @@ onBeforeUnmount(() => {
                 @change="onRecordToggle('recordCue', $event)"
               />
               <span>母球轨迹</span>
+            </label>
+            <label class="adv__option">
+              <input
+                type="checkbox"
+                :checked="s.advanced.recordCueAfterContact"
+                @change="onRecordToggle('recordCueAfterContact', $event)"
+              />
+              <span>母球碰球后轨迹</span>
             </label>
             <label class="adv__option">
               <input

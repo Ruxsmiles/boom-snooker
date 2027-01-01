@@ -187,6 +187,7 @@ export class PracticeEngine {
   /** 轨迹录制选项（主进程推过来；关闭时清空缓存） */
   private trajectoryEnabled = false
   private recordCueTraj = true
+  private recordCueAfterContactTraj = true
   private recordTargetTraj = true
   private trajSamples: TrajSample[] | null = null
   /** 一杆结束并判定为击球后的轨迹回调（主进程负责配色/留存/推给覆盖层） */
@@ -289,9 +290,15 @@ export class PracticeEngine {
     return this.latestBalls
   }
 
-  setTrajectoryOptions(enabled: boolean, recordCue: boolean, recordTarget: boolean): void {
+  setTrajectoryOptions(
+    enabled: boolean,
+    recordCue: boolean,
+    recordCueAfterContact: boolean,
+    recordTarget: boolean
+  ): void {
     this.trajectoryEnabled = enabled
     this.recordCueTraj = recordCue
+    this.recordCueAfterContactTraj = recordCueAfterContact
     this.recordTargetTraj = recordTarget
     if (!enabled) this.trajSamples = null
   }
@@ -990,55 +997,65 @@ export class PracticeEngine {
     const samples = this.trajSamples
     if (!samples || samples.length < 2) return null
     const EPS_DIST = 0.0012
+    const init = samples[0].coords
+    const moveEps = 0.0025
+
+    // 找第一颗被母球碰动的球（同时用于裁切母球碰球前/后轨迹 + 目标球轨迹）
+    let firstSlot = -1
+    let firstIdx = -1
+    for (let k = 1; k < samples.length && firstSlot < 0; k++) {
+      const c = samples[k].coords
+      for (let i = 1; i < NUM_BALLS; i++) {
+        const dx = c[i * 2] - init[i * 2]
+        const dy = c[i * 2 + 1] - init[i * 2 + 1]
+        if (dx * dx + dy * dy > moveEps * moveEps) {
+          firstSlot = i
+          firstIdx = k
+          break
+        }
+      }
+    }
 
     let cue: TrajectoryPoint[] | null = null
     if (this.recordCueTraj) {
+      const lastIdx =
+        !this.recordCueAfterContactTraj && firstIdx > 0 ? firstIdx : samples.length - 1
       const pts: TrajectoryPoint[] = []
       let lx = NaN
       let ly = NaN
-      for (const s of samples) {
+      for (let k = 0; k <= lastIdx; k++) {
+        const s = samples[k]
         if (Number.isNaN(lx) || Math.hypot(s.cueX - lx, s.cueY - ly) >= EPS_DIST) {
           pts.push({ x: s.cueX, y: s.cueY })
           lx = s.cueX
           ly = s.cueY
         }
       }
+      const endS = samples[lastIdx]
+      if (
+        pts.length > 0 &&
+        (pts[pts.length - 1].x !== endS.cueX || pts[pts.length - 1].y !== endS.cueY)
+      ) {
+        pts.push({ x: endS.cueX, y: endS.cueY })
+      }
       cue = pts.length >= 2 ? pts : null
     }
 
     let target: { slot: number; path: TrajectoryPoint[] } | null = null
-    if (this.recordTargetTraj) {
-      const init = samples[0].coords
-      const moveEps = 0.0025
-      let firstSlot = -1
-      let firstIdx = -1
-      for (let k = 1; k < samples.length && firstSlot < 0; k++) {
-        const c = samples[k].coords
-        for (let i = 1; i < NUM_BALLS; i++) {
-          const dx = c[i * 2] - init[i * 2]
-          const dy = c[i * 2 + 1] - init[i * 2 + 1]
-          if (dx * dx + dy * dy > moveEps * moveEps) {
-            firstSlot = i
-            firstIdx = k
-            break
-          }
+    if (this.recordTargetTraj && firstSlot > 0 && firstIdx > 0) {
+      const pts: TrajectoryPoint[] = [{ x: init[firstSlot * 2], y: init[firstSlot * 2 + 1] }]
+      let lx = pts[0].x
+      let ly = pts[0].y
+      for (let k = firstIdx; k < samples.length; k++) {
+        const x = samples[k].coords[firstSlot * 2]
+        const y = samples[k].coords[firstSlot * 2 + 1]
+        if (Math.hypot(x - lx, y - ly) >= EPS_DIST) {
+          pts.push({ x, y })
+          lx = x
+          ly = y
         }
       }
-      if (firstSlot > 0 && firstIdx > 0) {
-        const pts: TrajectoryPoint[] = [{ x: init[firstSlot * 2], y: init[firstSlot * 2 + 1] }]
-        let lx = pts[0].x
-        let ly = pts[0].y
-        for (let k = firstIdx; k < samples.length; k++) {
-          const x = samples[k].coords[firstSlot * 2]
-          const y = samples[k].coords[firstSlot * 2 + 1]
-          if (Math.hypot(x - lx, y - ly) >= EPS_DIST) {
-            pts.push({ x, y })
-            lx = x
-            ly = y
-          }
-        }
-        if (pts.length >= 2) target = { slot: firstSlot, path: pts }
-      }
+      if (pts.length >= 2) target = { slot: firstSlot, path: pts }
     }
 
     if (!cue && !target) return null
