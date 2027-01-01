@@ -12,6 +12,7 @@
  * 逻辑与原 C# 一一对应（中文日志文案也保持一致），改动处都有注释。
  */
 import * as W from './win32'
+import { COLOUR_SPOT_X, COLOUR_SPOT_Y, respotColourPosition, type RespotBall } from './respot'
 import type { PracticeLayoutBall, PracticeRuleInfo } from '@shared/types/practice'
 
 export const RVA_TABLE_PTR = 0x9ad04
@@ -23,12 +24,9 @@ export const BALL_STRIDE = 0x20
 export const BALL_BLOCK = 0x2c0
 export const NUM_BALLS = 22
 
-const SPOT_X = [0, -0.936176, -0.936176, -0.936176, 0, 0.800728, 1.425848]
-const SPOT_Y = [0, -0.292482, 0.292482, 0, 0, 0, 0]
 const COLOUR_NAME = ['', '黄球', '绿球', '棕球', '蓝球', '粉球', '黑球']
 const OUT_X = 1.58
 const OUT_Y = 0.83
-const BALL_D = 0.093
 const STABLE_MS = 320
 const POLL_MS = 22
 const FAST_POLL_MS = 8
@@ -799,7 +797,9 @@ export class PracticeEngine {
       const o = BALL_OFF + i * BALL_STRIDE
       const x = buf.readFloatLE(o + 4)
       const y = buf.readFloatLE(o + 8)
-      if (Math.abs(x - SPOT_X[i]) > 0.02 || Math.abs(y - SPOT_Y[i]) > 0.02) return false
+      if (Math.abs(x - COLOUR_SPOT_X[i]) > 0.02 || Math.abs(y - COLOUR_SPOT_Y[i]) > 0.02) {
+        return false
+      }
     }
     return countReds(buf) === 15
   }
@@ -827,35 +827,26 @@ export class PracticeEngine {
     return r
   }
 
-  private spotOccupied(buf: Buffer, x: number, y: number, exceptSlot: number): boolean {
-    for (let j = 1; j < NUM_BALLS; j++) {
-      if (j === exceptSlot) continue
-      if (!ballInPlay(buf, j)) continue
-      const o = BALL_OFF + j * BALL_STRIDE
-      const bx = buf.readFloatLE(o + 4)
-      const by = buf.readFloatLE(o + 8)
-      const dx = bx - x
-      const dy = by - y
-      if (dx * dx + dy * dy < BALL_D * BALL_D) return true
-    }
-    return false
-  }
-
-  /** 彩球复位：优先本点；被占则按 黑→黄 找空闲彩球点；全被占则仍放回本点 */
+  /**
+   * 彩球复位：
+   *   1. 自身点位空着 → 原位
+   *   2. 原位被占 → 空置的最高分彩球点位（黑 6 → 黄 1）
+   *   3. 全部点位被占 → 朝顶库方向（+x）靠原位找空位；粉/黑顶库侧无空间时沿中心线（y=0）朝开球区（-x）找
+   * 几何计算（含球体体积占位）见 respot.ts 的 respotColourPosition。
+   */
   private respotColour(buf: Buffer, slot: number): void {
     if (slot < 1 || slot > 6) return
-    let x = SPOT_X[slot]
-    let y = SPOT_Y[slot]
-    if (this.spotOccupied(buf, x, y, slot)) {
-      for (let k = 6; k >= 1; k--) {
-        if (k === slot) continue
-        if (!this.spotOccupied(buf, SPOT_X[k], SPOT_Y[k], k)) {
-          x = SPOT_X[k]
-          y = SPOT_Y[k]
-          break
-        }
-      }
+    const balls: RespotBall[] = []
+    for (let j = 0; j < NUM_BALLS; j++) {
+      const o = BALL_OFF + j * BALL_STRIDE
+      balls.push({
+        slot: j,
+        x: buf.readFloatLE(o + 4),
+        y: buf.readFloatLE(o + 8),
+        inPlay: ballInPlay(buf, j)
+      })
     }
+    const { x, y } = respotColourPosition(balls, slot)
     const po = BALL_OFF + slot * BALL_STRIDE + 4 // x,y
     const so = stateOff(slot) // state
     buf.writeFloatLE(x, po)
@@ -926,6 +917,8 @@ export class PracticeEngine {
     }
 
     if (respot.length > 0) {
+      // 多颗彩球同时复位：按分值从高到低依次落位（黑→粉→蓝→棕→绿→黄）
+      respot.sort((a, b) => b - a)
       const names: string[] = []
       for (const c of respot) {
         this.respotColour(post, c)
