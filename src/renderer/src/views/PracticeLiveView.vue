@@ -325,7 +325,9 @@ function onEscapeKeydown(e: KeyboardEvent): void {
   }
   const a = s.value.advanced
   const hasLines =
-    (a.trajectoryEnabled && a.trajectoryCount > 0) || (a.angleEnabled && a.angleStartSet)
+    (a.trajectoryEnabled && a.trajectoryCount > 0) ||
+    (a.angleEnabled && a.angleStartSet) ||
+    a.dotCount > 0
   if (!hasLines) return
   e.preventDefault()
   e.stopPropagation()

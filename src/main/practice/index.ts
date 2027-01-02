@@ -615,21 +615,26 @@ function clearAngleStart(s: Session): void {
 }
 
 function hasDrawnLinesToClear(s: Session): boolean {
-  if (s.advanced.trajectoryEnabled && s.trajectories.length > 0) return true
-  if (s.advanced.angleEnabled && s.angleStartAngle !== null) return true
+  if (s.trajectories.length > 0) return true
+  if (s.angleStartAngle !== null) return true
+  if (s.dots.length > 0) return true
   return false
 }
 
-/** Esc 快速清除已绘制的轨迹线与角度线（白点不受影响） */
+/** Esc 快速清除桌面上全部绘制：轨迹线、角度线（起始线/距离连线/夹角）与白点 */
 function clearDrawnLinesByEsc(s: Session): boolean {
   const cleared: string[] = []
-  if (s.advanced.trajectoryEnabled && s.trajectories.length > 0) {
+  if (s.trajectories.length > 0) {
     s.trajectories = []
     cleared.push('轨迹')
   }
-  if (s.advanced.angleEnabled && s.angleStartAngle !== null) {
+  if (s.angleStartAngle !== null) {
     clearAngleStart(s)
     cleared.push('角度线')
+  }
+  if (s.dots.length > 0) {
+    s.dots = []
+    cleared.push('白点')
   }
   if (cleared.length === 0) return false
   s.engine.addLog(`Esc：已清除${cleared.join('、')}`)
@@ -637,6 +642,16 @@ function clearDrawnLinesByEsc(s: Session): boolean {
   syncOverlayWindow(s)
   broadcast()
   return true
+}
+
+/** 开始击球（球开始运动且不是自由球摆位）时：不再显示角度起始线/距离连线（夹角与白点不受影响） */
+function onEngineShotStart(s: Session): void {
+  if (session !== s) return
+  if (s.angleStartAngle === null) return
+  clearAngleStart(s)
+  pushOverlayFull(s)
+  syncOverlayWindow(s)
+  broadcast()
 }
 
 function onEngineTrajectory(s: Session, data: ShotTrajectoryData): void {
@@ -1530,6 +1545,7 @@ function cleanupSession(s: Session): void {
     s.overlay = null
   }
   s.engine.onTrajectory = null
+  s.engine.onShotStart = null
   s.engine.stop()
 }
 
@@ -1623,6 +1639,7 @@ async function startPractice(): Promise<PracticeState> {
   }
   session = s
   engine.onTrajectory = (data) => onEngineTrajectory(s, data)
+  engine.onShotStart = () => onEngineShotStart(s)
   engine.setTrajectoryOptions(
     false,
     prefs.recordCue,

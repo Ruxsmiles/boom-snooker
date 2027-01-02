@@ -166,6 +166,7 @@ export class PracticeEngine {
   private lastChangeMs = 0
   private tableFoundMs = 0
   private inEpisode = false
+  private shotStartNotified = false
   private idlePhase = 0
   private episodeStartPhase = 0
   private idleRule: RuleState = newRule()
@@ -190,6 +191,8 @@ export class PracticeEngine {
   private trajSamples: TrajSample[] | null = null
   /** 一杆结束并判定为击球后的轨迹回调（主进程负责配色/留存/推给覆盖层） */
   onTrajectory: ((data: ShotTrajectoryData) => void) | null = null
+  /** 检测到“开始击球”（母球在非自由球相位移动，或其它球被碰动）时回调 */
+  onShotStart: (() => void) | null = null
 
   /** 本局是否已经记录过任何击球（练习窗口/面板用不到，留给日志） */
   private now(): number {
@@ -486,6 +489,7 @@ export class PracticeEngine {
     this.episodeStartSnap = null
     this.episodeStartBlock = null
     this.inEpisode = false
+    this.shotStartNotified = false
     this.idlePhase = 0
     this.episodeStartPhase = 0
     this.idleRule = newRule()
@@ -581,6 +585,7 @@ export class PracticeEngine {
       this.episodeStartSnap = null
       this.episodeStartBlock = null
       this.inEpisode = false
+      this.shotStartNotified = false
       this.trajSamples = null
       this.lastChangeMs = now
       this.prevXn = curXn
@@ -623,6 +628,10 @@ export class PracticeEngine {
         this.episodeSamples.push({ xn: curXn, yn: curYn, cx: curCx, cy: curCy })
         this.pushTrajSample(block)
       }
+      if (!this.shotStartNotified && this.isShotStartBlock(this.prevBlock, block, curPhase)) {
+        this.shotStartNotified = true
+        this.onShotStart?.()
+      }
       this.prevBlock = block
       this.lastChangeMs = now
       this.prevXn = curXn
@@ -636,6 +645,7 @@ export class PracticeEngine {
     if (this.inEpisode && now - this.lastChangeMs >= STABLE_MS) {
       this.pushTrajSample(block)
       this.inEpisode = false
+      this.shotStartNotified = false
       const isShot = this.classifyEpisode(
         this.episodeStartBlock,
         block,
@@ -785,9 +795,26 @@ export class PracticeEngine {
     this.episodeStartSnap = null
     this.episodeStartBlock = null
     this.inEpisode = false
+    this.shotStartNotified = false
     this.trajSamples = null
     this.lastChangeMs = this.now()
     this.updateRuleText(snap)
+  }
+
+  /** 球开始运动时判断是否属于“开始击球”：其它球被碰动，或母球在非自由球相位下移动 */
+  private isShotStartBlock(prev: Buffer, cur: Buffer, phase: number): boolean {
+    for (let i = 1; i < NUM_BALLS; i++) {
+      const o = i * BALL_STRIDE
+      if (
+        prev.readUInt32LE(o + 4) !== cur.readUInt32LE(o + 4) ||
+        prev.readUInt32LE(o + 8) !== cur.readUInt32LE(o + 8)
+      ) {
+        return true
+      }
+    }
+    const cueMoved =
+      prev.readUInt32LE(4) !== cur.readUInt32LE(4) || prev.readUInt32LE(8) !== cur.readUInt32LE(8)
+    return cueMoved && phase !== 1
   }
 
   /** 是否是标准斯诺克开局摆球（6 颗彩球都在各自点位、15 颗红球都在台上） */

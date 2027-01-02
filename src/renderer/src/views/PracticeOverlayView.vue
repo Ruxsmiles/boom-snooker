@@ -146,9 +146,7 @@ function draw(): void {
     }
 
     const aStart = -ang.startAngle
-    strokeRay(aStart, 0.85 * map.k * scale, 'rgba(255, 255, 255, 0.9)', [7, 5])
-
-    /* 可选：母球中心 → 起始点（光圈中心）虚线连接线 + 距离数值 */
+    /* 开启距离连线且已记录起始点时：两者共线，只画“母球中心→起始点”的虚线连接线+距离，不再重复画固定长度的起始线 */
     if (ang.showDistance && ang.startPoint && ang.startDistance !== null) {
       const sx = X(ang.startPoint.x)
       const sy = Y(ang.startPoint.y)
@@ -185,6 +183,8 @@ function draw(): void {
       ctx.fillStyle = '#ffffff'
       ctx.fillText(text, mx, my)
       ctx.restore()
+    } else {
+      strokeRay(aStart, 0.85 * map.k * scale, 'rgba(255, 255, 255, 0.9)', [7, 5])
     }
 
     let aCur: number | null = null
@@ -231,7 +231,7 @@ function draw(): void {
   }
 
   /* 右键白点（光圈中心标记） */
-  const dotR = Math.max(3, 0.02 * map.k * scale)
+  const dotR = Math.max(2, 0.011 * map.k * scale)
   for (const dot of overlay.dots) {
     const dx = X(dot.x)
     const dy = Y(dot.y)
@@ -241,7 +241,7 @@ function draw(): void {
     ctx.fillStyle = dot.color
     ctx.fill()
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)'
-    ctx.lineWidth = 1.5
+    ctx.lineWidth = 1.2
     ctx.stroke()
     ctx.restore()
   }
