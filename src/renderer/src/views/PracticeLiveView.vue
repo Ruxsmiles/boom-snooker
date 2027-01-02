@@ -312,6 +312,26 @@ watch(angleCapturing, (on) => {
   else window.removeEventListener('keydown', onCaptureKeydown, true)
 })
 
+/* ────────────────────────── Esc 快速清除轨迹/角度线（练习窗口前台时） ────────────────────────── */
+
+function onEscapeKeydown(e: KeyboardEvent): void {
+  if (e.key !== 'Escape' || e.repeat) return
+  if (angleCapturing.value || layoutEdit.value) return
+  const target = e.target as HTMLElement | null
+  if (target) {
+    const tag = target.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable)
+      return
+  }
+  const a = s.value.advanced
+  const hasLines =
+    (a.trajectoryEnabled && a.trajectoryCount > 0) || (a.angleEnabled && a.angleStartSet)
+  if (!hasLines) return
+  e.preventDefault()
+  e.stopPropagation()
+  void practice.clearLines()
+}
+
 /* ────────────────────────── 占位区量尺寸报给主进程 ────────────────────────── */
 
 const gameAreaEl = ref<HTMLElement | null>(null)
@@ -415,6 +435,7 @@ watch(
 
 onMounted(() => {
   window.addEventListener('resize', onViewportResize)
+  window.addEventListener('keydown', onEscapeKeydown, true)
   resizeObserver = new ResizeObserver(() => scheduleReport())
   if (gameAreaEl.value) resizeObserver.observe(gameAreaEl.value)
   if (centerEl.value) resizeObserver.observe(centerEl.value)
@@ -424,6 +445,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onViewportResize)
+  window.removeEventListener('keydown', onEscapeKeydown, true)
   window.removeEventListener('keydown', onCaptureKeydown, true)
   window.clearTimeout(advMsgTimer)
   resizeObserver?.disconnect()
@@ -619,36 +641,47 @@ onBeforeUnmount(() => {
           <span class="sidecard__meta">自由摆球与规则/轨迹/角度互斥</span>
         </div>
 
-        <!-- 规则模拟（仅与自由摆球互斥，可与轨迹/角度同时开启） -->
-        <div class="adv__rule">
-          <div class="adv__rule-main">
-            <span class="adv__group-title">规则模拟</span>
-            <el-switch
-              :model-value="s.ruleEnabled"
-              :disabled="ruleDisabled"
-              @change="onRuleChange"
-            />
+        <!-- 规则模拟 / 自由摆球：各占一行（规则模拟只与自由摆球互斥） -->
+        <div class="adv__toggles">
+          <div class="adv__rule">
+            <div class="adv__rule-main">
+              <span class="adv__group-title">规则模拟</span>
+              <el-switch
+                :model-value="s.ruleEnabled"
+                :disabled="ruleDisabled"
+                @change="onRuleChange"
+              />
+            </div>
+            <span class="adv__rule-hint">
+              {{
+                ruleDisabled
+                  ? '自由摆球开启中，规则模拟不可用'
+                  : '仅与自由摆球互斥，可与轨迹/角度同时开启'
+              }}
+            </span>
           </div>
-          <span class="adv__rule-hint">
-            {{
-              ruleDisabled
-                ? '自由摆球开启中，规则模拟不可用'
-                : '仅与自由摆球互斥，可与轨迹/角度同时开启'
-            }}
-          </span>
+          <div class="adv__rule">
+            <div class="adv__rule-main">
+              <span class="adv__group-title">自由摆球</span>
+              <el-switch
+                :model-value="s.advanced.placeMode"
+                @change="(v) => onAdvancedToggle('placeMode', v)"
+              />
+            </div>
+            <span class="adv__rule-hint">
+              {{
+                s.advanced.placeMode
+                  ? '开启中：与规则/轨迹/角度互斥'
+                  : '与规则模拟、轨迹绘制、角度测量互斥'
+              }}
+            </span>
+          </div>
         </div>
 
         <!-- 球局 -->
         <div class="adv__group">
           <div class="adv__group-head">
             <span class="adv__group-title">球局</span>
-            <label class="adv__check">
-              <span>自由摆球</span>
-              <el-switch
-                :model-value="s.advanced.placeMode"
-                @change="(v) => onAdvancedToggle('placeMode', v)"
-              />
-            </label>
           </div>
           <template v-if="layoutEdit">
             <template v-if="layoutEdit.mode === 'delete'">
@@ -801,7 +834,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <p class="adv__hint">
-            保留最近 6 杆（已有 {{ s.advanced.trajectoryCount }} 杆）；关闭清除，撤销/重做不清除
+            保留最近 6 杆（已有 {{ s.advanced.trajectoryCount }} 杆）；Esc/关闭清除，撤销重做不清除
           </p>
         </div>
 
@@ -831,7 +864,7 @@ onBeforeUnmount(() => {
               <button class="adv-btn" type="button" @click="stopCaptureHotkey">取消</button>
             </template>
             <span class="adv__hint adv__hint--inline">
-              球桌内按快捷键记录起始线，移动光标显示夹角
+              球桌内按快捷键记录起始线；Esc 清除线条
             </span>
           </div>
           <div class="adv__row">
@@ -868,10 +901,6 @@ onBeforeUnmount(() => {
               清除白点
             </button>
           </div>
-          <p class="adv__hint">
-            距离连线：母球中心→起始点虚线并显示距离；白点：球桌上按右键打点（已有
-            {{ s.advanced.dotCount }} 个）
-          </p>
           <p v-if="s.advanced.angleHotkeyError" class="adv__hint adv__hint--err">
             {{ s.advanced.angleHotkeyError }}
           </p>
@@ -1408,7 +1437,7 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 
-/* 高级功能（规则模拟 + 球局 / 轨迹 / 角度，全部展开） */
+/* 高级功能（规则模拟 + 自由摆球 + 球局 / 轨迹 / 角度，全部展开） */
 .adv {
   gap: 0.125rem;
   overflow-y: auto;
@@ -1418,14 +1447,22 @@ onBeforeUnmount(() => {
   margin-bottom: 0.125rem;
 }
 
+.adv__toggles {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--border);
+}
+
 .adv__rule {
   display: flex;
   flex: none;
   flex-wrap: wrap;
   gap: 0.125rem 0.5rem;
   align-items: center;
-  padding-bottom: 0.125rem;
-  border-bottom: 1px solid var(--border);
+  min-height: 1.5rem;
 }
 
 .adv__rule-main {

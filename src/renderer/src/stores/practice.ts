@@ -142,6 +142,10 @@ export const usePracticeStore = defineStore('practice', () => {
     state.value = await window.api.practice.clearDots()
   }
 
+  async function clearLines(): Promise<void> {
+    state.value = await window.api.practice.clearLines()
+  }
+
   async function loadLayout(id: string): Promise<PracticeActionResult> {
     const res = await window.api.practice.loadLayout(id)
     state.value = await window.api.practice.state()
@@ -190,6 +194,7 @@ export const usePracticeStore = defineStore('practice', () => {
     setAdvanced,
     clearTrajectories,
     clearDots,
+    clearLines,
     loadLayout,
     saveLayout,
     renameLayout,

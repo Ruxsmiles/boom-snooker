@@ -53,6 +53,7 @@ const api: {
     clearTrajectories: (): Promise<PracticeState> =>
       ipcRenderer.invoke('practice:clear-trajectories'),
     clearDots: (): Promise<PracticeState> => ipcRenderer.invoke('practice:clear-dots'),
+    clearLines: (): Promise<PracticeState> => ipcRenderer.invoke('practice:clear-lines'),
     loadLayout: (id: string): Promise<PracticeActionResult> =>
       ipcRenderer.invoke('practice:layout-load', id),
     saveLayout: (name: string): Promise<PracticeActionResult> =>

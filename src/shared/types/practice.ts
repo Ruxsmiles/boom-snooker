@@ -241,6 +241,8 @@ export interface PracticeApi {
   clearTrajectories: () => Promise<PracticeState>
   /** 清除全部右键标记点 */
   clearDots: () => Promise<PracticeState>
+  /** Esc 快速清除已绘制的轨迹线与角度线 */
+  clearLines: () => Promise<PracticeState>
   /** 加载球局（内置或自定义）；规则模拟开着会自动关闭 */
   loadLayout: (id: string) => Promise<PracticeActionResult>
   /** 把当前球桌保存为自定义球局 */

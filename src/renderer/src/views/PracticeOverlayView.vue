@@ -175,7 +175,7 @@ function draw(): void {
       const len = Math.hypot(sx - vx, sy - vy) || 1
       const mx = (vx + sx) / 2 - ((sy - vy) / len) * 14
       const my = (vy + sy) / 2 + ((sx - vx) / len) * 14
-      const text = ang.startDistance.toFixed(2)
+      const text = `${Math.round(ang.startDistance * map.k)}px`
       ctx.font = '13px "Microsoft YaHei", "PingFang SC", sans-serif'
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'

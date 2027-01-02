@@ -109,6 +109,9 @@ interface Session {
   wheelHook: number
   hookProc: bigint | null
   wheelAccum: number
+  keyboardHook: number
+  keyHookProc: bigint | null
+  escSwallowUp: boolean
   /** 游戏画面上的透明覆盖层（幽灵球/轨迹/角度） */
   overlay: BrowserWindow | null
   advanced: AdvancedRuntime
@@ -327,6 +330,15 @@ function isPracticeForeground(s: Session): boolean {
   if (s.gamePid > 0 && W.getWindowPid(fg) === s.gamePid) return true
   if (W.getAncestor(fg, W.GA_ROOT) === s.hostHwnd) return true
   return W.getWindow(fg, W.GW_OWNER) === s.hostHwnd
+}
+
+/** 前台窗口是否属于游戏（不含练习窗口本身的网页面板：那里 Esc 由页面 keydown 处理） */
+function isGameForeground(s: Session): boolean {
+  const fg = W.getForegroundWindow()
+  if (!fg) return false
+  if (s.gameHwnd && fg === s.gameHwnd) return true
+  if (s.gamePid > 0 && W.getWindowPid(fg) === s.gamePid) return true
+  return false
 }
 
 interface ViewScreenRect {
@@ -600,6 +612,31 @@ function clearDotsInternal(s: Session): void {
 function clearAngleStart(s: Session): void {
   s.angleStartAngle = null
   s.angleStartPoint = null
+}
+
+function hasDrawnLinesToClear(s: Session): boolean {
+  if (s.advanced.trajectoryEnabled && s.trajectories.length > 0) return true
+  if (s.advanced.angleEnabled && s.angleStartAngle !== null) return true
+  return false
+}
+
+/** Esc 快速清除已绘制的轨迹线与角度线（白点不受影响） */
+function clearDrawnLinesByEsc(s: Session): boolean {
+  const cleared: string[] = []
+  if (s.advanced.trajectoryEnabled && s.trajectories.length > 0) {
+    s.trajectories = []
+    cleared.push('轨迹')
+  }
+  if (s.advanced.angleEnabled && s.angleStartAngle !== null) {
+    clearAngleStart(s)
+    cleared.push('角度线')
+  }
+  if (cleared.length === 0) return false
+  s.engine.addLog(`Esc：已清除${cleared.join('、')}`)
+  pushOverlayFull(s)
+  syncOverlayWindow(s)
+  broadcast()
+  return true
 }
 
 function onEngineTrajectory(s: Session, data: ShotTrajectoryData): void {
@@ -1342,6 +1379,59 @@ function uninstallWheelHook(s: Session): void {
   }
 }
 
+/** Esc 清除轨迹/角度线：游戏窗口前台时用低级键盘钩子截获（此时键盘事件不进练习窗口网页） */
+function installKeyboardHook(s: Session): void {
+  try {
+    const cb = (nCode: number, wParam: number, lParam: bigint): number => {
+      try {
+        if (nCode >= 0 && session === s) {
+          const isDown = wParam === W.WM_KEYDOWN || wParam === W.WM_SYSKEYDOWN
+          const isUp = wParam === W.WM_KEYUP || wParam === W.WM_SYSKEYUP
+          if (isDown || isUp) {
+            const info = W.decodeKeyboardHookStruct(lParam)
+            if (info.vkCode === W.VK_ESCAPE) {
+              if (isDown && isGameForeground(s) && hasDrawnLinesToClear(s)) {
+                s.escSwallowUp = true
+                setTimeout(() => {
+                  if (session === s) clearDrawnLinesByEsc(s)
+                }, 0)
+                return 1
+              }
+              if (isUp && s.escSwallowUp) {
+                s.escSwallowUp = false
+                return 1
+              }
+            }
+          }
+        }
+      } catch {
+        // 钩子回调里不能抛
+      }
+      return W.callNextHookEx(s.keyboardHook, nCode, wParam, lParam)
+    }
+    s.keyHookProc = W.registerHookCallback(cb)
+    s.keyboardHook = W.setWindowsHookEx(W.WH_KEYBOARD_LL, s.keyHookProc, W.getModuleHandle())
+    if (!s.keyboardHook) mainLog.warn('practice', '安装键盘钩子失败')
+  } catch (error) {
+    mainLog.warn('practice', '安装键盘钩子异常', error)
+  }
+}
+
+function uninstallKeyboardHook(s: Session): void {
+  try {
+    if (s.keyboardHook) {
+      W.unhookWindowsHookEx(s.keyboardHook)
+      s.keyboardHook = 0
+    }
+    if (s.keyHookProc) {
+      W.unregisterHookCallback(s.keyHookProc)
+      s.keyHookProc = null
+    }
+  } catch {
+    // 忽略卸载异常
+  }
+}
+
 /* ────────────────────────── 启动 + 嵌入 ────────────────────────── */
 
 async function launchAndEmbed(s: Session): Promise<void> {
@@ -1426,6 +1516,7 @@ async function launchAndEmbed(s: Session): Promise<void> {
 function cleanupSession(s: Session): void {
   unregisterShortcuts(s)
   uninstallWheelHook(s)
+  uninstallKeyboardHook(s)
   if (s.stateTimer) {
     clearInterval(s.stateTimer)
     s.stateTimer = null
@@ -1499,6 +1590,9 @@ async function startPractice(): Promise<PracticeState> {
     wheelHook: 0,
     hookProc: null,
     wheelAccum: 0,
+    keyboardHook: 0,
+    keyHookProc: null,
+    escSwallowUp: false,
     overlay: null,
     advanced: {
       placeMode: false,
@@ -1539,6 +1633,7 @@ async function startPractice(): Promise<PracticeState> {
   s.overlay = createOverlayWindow(s)
   registerShortcuts(s)
   installWheelHook(s)
+  installKeyboardHook(s)
   s.stateTimer = setInterval(() => tickState(s), STATE_TICK_MS)
   s.overlayTimer = setInterval(() => pointerTick(s), POINTER_TICK_MS)
   broadcast()
@@ -1652,6 +1747,11 @@ export function initPractice(): void {
       syncOverlayWindow(s)
       broadcast()
     }
+    return getState()
+  })
+  ipcMain.handle('practice:clear-lines', () => {
+    const s = session
+    if (s) clearDrawnLinesByEsc(s)
     return getState()
   })
   ipcMain.handle('practice:layout-load', (_event, id: unknown) => loadLayoutSession(id))

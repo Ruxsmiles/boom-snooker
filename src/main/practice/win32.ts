@@ -48,6 +48,21 @@ const MSLLHOOKSTRUCT = koffi.struct('MSLLHOOKSTRUCT', {
   dwExtraInfo: 'uintptr'
 })
 
+export interface KbdllHookStruct {
+  vkCode: number
+  scanCode: number
+  flags: number
+  time: number
+  dwExtraInfo: number
+}
+const KBDLLHOOKSTRUCT = koffi.struct('KBDLLHOOKSTRUCT', {
+  vkCode: 'uint32_t',
+  scanCode: 'uint32_t',
+  flags: 'uint32_t',
+  time: 'uint32_t',
+  dwExtraInfo: 'uintptr'
+})
+
 export interface ProcessEntry {
   dwSize: number
   cntUsage: number
@@ -261,6 +276,12 @@ export const SW_HIDE = 0
 export const SW_SHOWNOACTIVATE = 4
 
 export const WH_MOUSE_LL = 14
+export const WH_KEYBOARD_LL = 13
+export const WM_KEYDOWN = 0x0100
+export const WM_KEYUP = 0x0101
+export const WM_SYSKEYDOWN = 0x0104
+export const WM_SYSKEYUP = 0x0105
+export const VK_ESCAPE = 0x1b
 export const WM_MOUSEMOVE = 0x0200
 export const WM_LBUTTONDOWN = 0x0201
 export const WM_LBUTTONUP = 0x0202
@@ -574,6 +595,11 @@ export function unregisterHookCallback(ptr: bigint): void {
 /** 从低级鼠标钩子的 lParam 指针解出 MSLLHOOKSTRUCT（wheel 的 delta 在高 16 位，有符号） */
 export function decodeMouseHookStruct(lParam: bigint): MsllHookStruct {
   return koffi.decode(lParam, MSLLHOOKSTRUCT) as MsllHookStruct
+}
+
+/** 从低级键盘钩子的 lParam 指针解出 KBDLLHOOKSTRUCT */
+export function decodeKeyboardHookStruct(lParam: bigint): KbdllHookStruct {
+  return koffi.decode(lParam, KBDLLHOOKSTRUCT) as KbdllHookStruct
 }
 
 export const hookProto = HookProc
