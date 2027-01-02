@@ -53,7 +53,9 @@ const DEFAULTS: AppPreferences = {
     recordTarget: true,
     shotColor: '#ffd54f',
     cueColor: '#40c4ff',
-    angleHotkey: 'F9'
+    angleHotkey: 'F9',
+    angleShowDistance: true,
+    dotColor: '#ffffff'
   }
 }
 
@@ -93,7 +95,12 @@ function normalizePractice(raw: unknown, fallback: PracticePreferences): Practic
       typeof value.recordTarget === 'boolean' ? value.recordTarget : fallback.recordTarget,
     shotColor: isHexColor(value.shotColor) ? value.shotColor : fallback.shotColor,
     cueColor: isHexColor(value.cueColor) ? value.cueColor : fallback.cueColor,
-    angleHotkey: hotkey
+    angleHotkey: hotkey,
+    angleShowDistance:
+      typeof value.angleShowDistance === 'boolean'
+        ? value.angleShowDistance
+        : fallback.angleShowDistance,
+    dotColor: isHexColor(value.dotColor) ? value.dotColor : fallback.dotColor
   }
 }
 

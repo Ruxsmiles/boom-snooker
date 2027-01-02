@@ -72,6 +72,9 @@ interface AdvancedRuntime {
   angleEnabled: boolean
   angleHotkey: string
   angleHotkeyError: string | null
+  angleShowDistance: boolean
+  dotEnabled: boolean
+  dotColor: string
 }
 
 interface Session {
@@ -113,8 +116,13 @@ interface Session {
   trajectories: StoredTrajectory[]
   trajSeq: number
   placeSelectedSlot: number | null
-  /** 角度测量：按快捷键记录下来的起始线方向角（弧度） */
+  /** 角度测量：按快捷键记录下来的起始线方向角（弧度）和起始点（光圈中心点） */
   angleStartAngle: number | null
+  angleStartPoint: PracticePoint | null
+  /** 角度测量下「绘制白点」右键标记的点（球桌坐标） */
+  dots: PracticePoint[]
+  /** 右键按下被白点功能吞掉后，抬起也要吞掉 */
+  dotSwallowUp: boolean
   overlayTimer: NodeJS.Timeout | null
   pointerLastJson: string
   angleHotkeyRegistered: boolean
@@ -195,7 +203,11 @@ function defaultAdvancedFromPrefs(): PracticeAdvancedState {
     angleEnabled: false,
     angleStartSet: false,
     angleHotkey: p.angleHotkey,
-    angleHotkeyError: null
+    angleHotkeyError: null,
+    angleShowDistance: p.angleShowDistance,
+    dotEnabled: false,
+    dotColor: p.dotColor,
+    dotCount: 0
   }
 }
 
@@ -213,7 +225,11 @@ function buildAdvancedState(s: Session): PracticeAdvancedState {
     angleEnabled: a.angleEnabled,
     angleStartSet: s.angleStartAngle !== null,
     angleHotkey: a.angleHotkey,
-    angleHotkeyError: a.angleHotkeyError
+    angleHotkeyError: a.angleHotkeyError,
+    angleShowDistance: a.angleShowDistance,
+    dotEnabled: a.dotEnabled,
+    dotColor: a.dotColor,
+    dotCount: s.dots.length
   }
 }
 
@@ -294,8 +310,12 @@ function emptyOverlayState(): PracticeOverlayState {
       currentAngle: null,
       degrees: null,
       cursor: null,
-      cursorInTable: false
-    }
+      cursorInTable: false,
+      startPoint: null,
+      startDistance: null,
+      showDistance: false
+    },
+    dots: []
   }
 }
 
@@ -430,7 +450,10 @@ function buildAngleOverlay(s: Session): PracticeAngleOverlay {
       currentAngle: null,
       degrees: null,
       cursor: null,
-      cursorInTable: false
+      cursorInTable: false,
+      startPoint: null,
+      startDistance: null,
+      showDistance: s.advanced.angleShowDistance
     }
   }
   const cue = s.engine.getBalls().find((b) => b.slot === 0 && b.inPlay)
@@ -439,6 +462,7 @@ function buildAngleOverlay(s: Session): PracticeAngleOverlay {
   const inTable = t.inView && t.inTable
   const cursor = inTable ? { x: t.x, y: t.y } : null
   const startAngle = s.angleStartAngle
+  const startPoint = s.angleStartPoint
   let currentAngle: number | null = null
   let degrees: number | null = null
   if (vertex && inTable) {
@@ -449,6 +473,8 @@ function buildAngleOverlay(s: Session): PracticeAngleOverlay {
       degrees = (d * 180) / Math.PI
     }
   }
+  const startDistance =
+    vertex && startPoint ? Math.hypot(startPoint.x - vertex.x, startPoint.y - vertex.y) : null
   return {
     enabled: true,
     startSet: startAngle !== null,
@@ -457,7 +483,10 @@ function buildAngleOverlay(s: Session): PracticeAngleOverlay {
     currentAngle,
     degrees,
     cursor,
-    cursorInTable: inTable
+    cursorInTable: inTable,
+    startPoint,
+    startDistance,
+    showDistance: s.advanced.angleShowDistance
   }
 }
 
@@ -474,7 +503,8 @@ function buildOverlayFullState(s: Session): PracticeOverlayState {
     viewHeight: s.gameHeight,
     trajectories,
     placement: buildPlacementOverlay(s),
-    angle: buildAngleOverlay(s)
+    angle: buildAngleOverlay(s),
+    dots: s.dots.map((d) => ({ x: d.x, y: d.y, color: s.advanced.dotColor }))
   }
 }
 
@@ -500,6 +530,7 @@ function overlayNeeded(s: Session): boolean {
   if (s.trajectories.length > 0) return true
   if (s.advanced.placeMode && s.placeSelectedSlot !== null) return true
   if (s.advanced.angleEnabled && s.angleStartAngle !== null) return true
+  if (s.dots.length > 0) return true
   return false
 }
 
@@ -545,7 +576,7 @@ function syncOverlayWindow(s: Session): void {
 
 function pointerTick(s: Session): void {
   if (session !== s) return
-  if (!s.advanced.placeMode && !s.advanced.angleEnabled) return
+  if (!s.advanced.placeMode && !s.advanced.angleEnabled && s.dots.length === 0) return
   if (!isPracticeForeground(s)) {
     if (s.overlay && !s.overlay.isDestroyed() && s.overlay.isVisible()) s.overlay.hide()
     return
@@ -558,6 +589,17 @@ function clearTrajectoriesInternal(s: Session): void {
   if (s.trajectories.length === 0) return
   s.trajectories = []
   pushOverlayFull(s)
+}
+
+function clearDotsInternal(s: Session): void {
+  if (s.dots.length === 0) return
+  s.dots = []
+  pushOverlayFull(s)
+}
+
+function clearAngleStart(s: Session): void {
+  s.angleStartAngle = null
+  s.angleStartPoint = null
 }
 
 function onEngineTrajectory(s: Session, data: ShotTrajectoryData): void {
@@ -610,21 +652,28 @@ function setAngleEnabledInternal(s: Session, enabled: boolean): void {
   const a = s.advanced
   if (a.angleEnabled === enabled) return
   a.angleEnabled = enabled
-  if (!enabled) s.angleStartAngle = null
+  if (!enabled) clearAngleStart(s)
   s.engine.addLog(enabled ? '角度测量：开启' : '角度测量：关闭')
+}
+
+function setDotEnabledInternal(s: Session, enabled: boolean): void {
+  const a = s.advanced
+  if (a.dotEnabled === enabled) return
+  a.dotEnabled = enabled
+  if (!enabled) {
+    s.dotSwallowUp = false
+    clearDotsInternal(s)
+  }
+  s.engine.addLog(enabled ? '绘制白点：开启（球桌上右键打点）' : '绘制白点：关闭（已清除白点）')
 }
 
 function applyAdvancedPatch(s: Session, patch: PracticeAdvancedPatch): void {
   const a = s.advanced
-  const enabling =
-    (patch.placeMode === true && !a.placeMode) ||
-    (patch.trajectoryEnabled === true && !a.trajectoryEnabled) ||
-    (patch.angleEnabled === true && !a.angleEnabled)
-  if (enabling) ensureRuleOffForAdvanced(s)
 
-  // 自由摆球与轨迹绘制/角度测量互斥（摆球时关掉另外两项）；轨迹绘制与角度测量可以同时开
+  // 互斥原则：自由摆球与规则模拟 / 轨迹绘制 / 角度测量互斥；规则、轨迹、角度三者可以同时开启
   if (typeof patch.placeMode === 'boolean' && patch.placeMode !== a.placeMode) {
     if (patch.placeMode) {
+      ensureRuleOffForAdvanced(s)
       setTrajectoryEnabledInternal(s, false)
       setAngleEnabledInternal(s, false)
     }
@@ -634,15 +683,11 @@ function applyAdvancedPatch(s: Session, patch: PracticeAdvancedPatch): void {
     typeof patch.trajectoryEnabled === 'boolean' &&
     patch.trajectoryEnabled !== a.trajectoryEnabled
   ) {
-    if (patch.trajectoryEnabled) {
-      setPlaceEnabledInternal(s, false)
-    }
+    if (patch.trajectoryEnabled) setPlaceEnabledInternal(s, false)
     setTrajectoryEnabledInternal(s, patch.trajectoryEnabled)
   }
   if (typeof patch.angleEnabled === 'boolean' && patch.angleEnabled !== a.angleEnabled) {
-    if (patch.angleEnabled) {
-      setPlaceEnabledInternal(s, false)
-    }
+    if (patch.angleEnabled) setPlaceEnabledInternal(s, false)
     setAngleEnabledInternal(s, patch.angleEnabled)
   }
 
@@ -670,6 +715,20 @@ function applyAdvancedPatch(s: Session, patch: PracticeAdvancedPatch): void {
     a.cueColor = patch.cueColor
     prefsDirty = true
   }
+  if (
+    typeof patch.angleShowDistance === 'boolean' &&
+    patch.angleShowDistance !== a.angleShowDistance
+  ) {
+    a.angleShowDistance = patch.angleShowDistance
+    prefsDirty = true
+  }
+  if (typeof patch.dotColor === 'string' && HEX_COLOR_RE.test(patch.dotColor)) {
+    a.dotColor = patch.dotColor
+    prefsDirty = true
+  }
+  if (typeof patch.dotEnabled === 'boolean' && patch.dotEnabled !== a.dotEnabled) {
+    setDotEnabledInternal(s, patch.dotEnabled)
+  }
   if (prefsDirty) {
     const prefs = getPreferences().practice
     updatePreferences({
@@ -679,7 +738,9 @@ function applyAdvancedPatch(s: Session, patch: PracticeAdvancedPatch): void {
         recordCueAfterContact: a.recordCueAfterContact,
         recordTarget: a.recordTarget,
         shotColor: a.shotColor,
-        cueColor: a.cueColor
+        cueColor: a.cueColor,
+        angleShowDistance: a.angleShowDistance,
+        dotColor: a.dotColor
       }
     })
   }
@@ -689,7 +750,7 @@ function applyAdvancedPatch(s: Session, patch: PracticeAdvancedPatch): void {
     a.recordCueAfterContact,
     a.recordTarget
   )
-  pushOverlayPointer(s)
+  pushOverlayFull(s)
   syncOverlayWindow(s)
 }
 
@@ -748,7 +809,7 @@ function handlePlaceLeftDown(s: Session, pt: { x: number; y: number }): void {
     return
   }
   s.placeSelectedSlot = null
-  s.angleStartAngle = null
+  clearAngleStart(s)
   clearTrajectoriesInternal(s)
   s.engine.addLog(`摆球：已把${ballDisplayName(slot)}放到 (${t.x.toFixed(2)}, ${t.y.toFixed(2)})`)
   pushOverlayFull(s)
@@ -769,6 +830,19 @@ function handlePlaceRightDown(s: Session): void {
   broadcast()
 }
 
+/** 角度组「绘制白点」：右键在球桌上（光圈中心）记一个点 */
+function handleDotRightDown(s: Session, pt: { x: number; y: number }): void {
+  if (session !== s || !s.advanced.dotEnabled || s.advanced.placeMode) return
+  if (!isPracticeForeground(s)) return
+  const t = cursorToTable(s, pt)
+  if (!t.inView || !t.inTable) return
+  s.dots.push({ x: t.x, y: t.y })
+  s.engine.addLog(`绘制白点：(${t.x.toFixed(2)}, ${t.y.toFixed(2)})`)
+  pushOverlayFull(s)
+  syncOverlayWindow(s)
+  broadcast()
+}
+
 function registerAngleHotkey(s: Session, accel: string): { ok: boolean; message?: string } {
   if (RESERVED_HOTKEYS.includes(accel.toUpperCase())) {
     return { ok: false, message: `快捷键 ${accel} 已被占用，请换一个` }
@@ -785,6 +859,7 @@ function registerAngleHotkey(s: Session, accel: string): { ok: boolean; message?
 
 function onAngleHotkey(s: Session): void {
   if (session !== s || !s.advanced.angleEnabled) return
+  if (!isPracticeForeground(s)) return
   if (!s.embedded || !s.engine.hasTableValue) return
   const cue = s.engine.getBalls().find((b) => b.slot === 0 && b.inPlay)
   if (!cue) {
@@ -799,6 +874,7 @@ function onAngleHotkey(s: Session): void {
     return
   }
   s.angleStartAngle = Math.atan2(t.y - cue.y, t.x - cue.x)
+  s.angleStartPoint = { x: t.x, y: t.y }
   s.engine.addLog('角度测量：已记录起始线')
   pushOverlayPointer(s)
   syncOverlayWindow(s)
@@ -860,7 +936,6 @@ function loadLayoutSession(id: unknown): PracticeActionResult {
   if (!s.embedded || !s.engine.hasTableValue) return { ok: false, message: '游戏未就绪' }
   const layout = Layouts.getLayoutBalls(id)
   if (!layout) return { ok: false, message: '找不到这个球局' }
-  ensureRuleOffForAdvanced(s)
   s.placeSelectedSlot = null
   const res = s.engine.applyLayout(layout.balls)
   if (!res.ok) {
@@ -869,8 +944,9 @@ function loadLayoutSession(id: unknown): PracticeActionResult {
     broadcast()
     return { ok: false, message: msg }
   }
-  s.angleStartAngle = null
+  clearAngleStart(s)
   clearTrajectoriesInternal(s)
+  clearDotsInternal(s)
   s.engine.addLog(`已加载球局「${layout.name}」`)
   pushOverlayFull(s)
   pushOverlayPointer(s)
@@ -936,8 +1012,9 @@ function tickState(s: Session): void {
       s.buttons = null
       s.engine.gameHwnd = 0
       s.placeSelectedSlot = null
-      s.angleStartAngle = null
+      clearAngleStart(s)
       clearTrajectoriesInternal(s)
+      clearDotsInternal(s)
     } else if (s.embedded) {
       applyViewIfChanged(s)
       placeGame(s)
@@ -1115,20 +1192,25 @@ function createPracticeWindow(): BrowserWindow {
 
 function registerShortcuts(s: Session): void {
   try {
-    if (!globalShortcut.register('F7', () => s.engine.requestUndo())) {
+    if (
+      !globalShortcut.register('F7', () => {
+        if (session === s && isPracticeForeground(s)) s.engine.requestUndo()
+      })
+    ) {
       mainLog.warn('practice', 'F7 全局快捷键注册失败')
     }
-    if (!globalShortcut.register('F8', () => s.engine.requestRedo())) {
+    if (
+      !globalShortcut.register('F8', () => {
+        if (session === s && isPracticeForeground(s)) s.engine.requestRedo()
+      })
+    ) {
       mainLog.warn('practice', 'F8 全局快捷键注册失败')
     }
     if (
       !globalShortcut.register('F10', () => {
-        // 仅当练习窗口或游戏窗口在前台时响应
-        if (session !== s) return
-        const fg = W.getForegroundWindow()
-        if (fg === s.hostHwnd || fg === s.gameHwnd || W.getAncestor(fg, W.GA_ROOT) === s.hostHwnd) {
-          void requestStopConfirm(s)
-        }
+        // 仅当练习窗口/游戏窗口在前台时响应
+        if (session !== s || !isPracticeForeground(s)) return
+        void requestStopConfirm(s)
       })
     ) {
       mainLog.warn('practice', 'F10 全局快捷键注册失败')
@@ -1168,37 +1250,54 @@ function installWheelHook(s: Session): void {
     const cb = (nCode: number, wParam: number, lParam: bigint): number => {
       try {
         if (nCode >= 0 && session === s) {
-          if (
-            s.advanced.placeMode &&
-            (wParam === W.WM_LBUTTONDOWN ||
-              wParam === W.WM_RBUTTONDOWN ||
-              wParam === W.WM_LBUTTONUP ||
-              wParam === W.WM_RBUTTONUP)
-          ) {
+          const isButtonEvent =
+            wParam === W.WM_LBUTTONDOWN ||
+            wParam === W.WM_LBUTTONUP ||
+            wParam === W.WM_RBUTTONDOWN ||
+            wParam === W.WM_RBUTTONUP
+          // 所有鼠标操作只在练习窗口/游戏窗口前台时生效
+          if (isButtonEvent && isPracticeForeground(s)) {
             const info = W.decodeMouseHookStruct(lParam)
-            const rect = gameViewScreenRect(s)
             const p = info.pt
-            if (
-              rect &&
+            const rect = gameViewScreenRect(s)
+            const insideGame =
+              rect !== null &&
               p.x >= rect.x &&
               p.x < rect.x + rect.width &&
               p.y >= rect.y &&
               p.y < rect.y + rect.height
-            ) {
-              if (wParam === W.WM_LBUTTONDOWN) {
-                const pt = { x: p.x, y: p.y }
-                setTimeout(() => {
-                  if (session === s) handlePlaceLeftDown(s, pt)
-                }, 0)
-              } else if (wParam === W.WM_RBUTTONDOWN) {
-                setTimeout(() => {
-                  if (session === s) handlePlaceRightDown(s)
-                }, 0)
+            if (s.advanced.placeMode) {
+              if (insideGame) {
+                if (wParam === W.WM_LBUTTONDOWN) {
+                  const pt = { x: p.x, y: p.y }
+                  setTimeout(() => {
+                    if (session === s) handlePlaceLeftDown(s, pt)
+                  }, 0)
+                } else if (wParam === W.WM_RBUTTONDOWN) {
+                  setTimeout(() => {
+                    if (session === s) handlePlaceRightDown(s)
+                  }, 0)
+                }
+                return 1
               }
-              return 1
+            } else if (s.advanced.dotEnabled) {
+              if (wParam === W.WM_RBUTTONDOWN) {
+                const t = cursorToTable(s, p)
+                if (t.inView && t.inTable) {
+                  s.dotSwallowUp = true
+                  const pt = { x: p.x, y: p.y }
+                  setTimeout(() => {
+                    if (session === s) handleDotRightDown(s, pt)
+                  }, 0)
+                  return 1
+                }
+              } else if (wParam === W.WM_RBUTTONUP && s.dotSwallowUp) {
+                s.dotSwallowUp = false
+                return 1
+              }
             }
           }
-          if (wParam === W.WM_MOUSEWHEEL && !s.advanced.placeMode) {
+          if (wParam === W.WM_MOUSEWHEEL && !s.advanced.placeMode && isPracticeForeground(s)) {
             const info = W.decodeMouseHookStruct(lParam)
             const raw = (info.mouseData >>> 16) & 0xffff
             const delta = raw >= 0x8000 ? raw - 0x10000 : raw
@@ -1411,13 +1510,19 @@ async function startPractice(): Promise<PracticeState> {
       cueColor: prefs.cueColor,
       angleEnabled: false,
       angleHotkey: prefs.angleHotkey,
-      angleHotkeyError: null
+      angleHotkeyError: null,
+      angleShowDistance: prefs.angleShowDistance,
+      dotEnabled: false,
+      dotColor: prefs.dotColor
     },
     layouts: Layouts.listLayoutSummaries(),
     trajectories: [],
     trajSeq: 0,
     placeSelectedSlot: null,
     angleStartAngle: null,
+    angleStartPoint: null,
+    dots: [],
+    dotSwallowUp: false,
     overlayTimer: null,
     pointerLastJson: '',
     angleHotkeyRegistered: false
@@ -1503,20 +1608,18 @@ export function initPractice(): void {
     if (!s) return
     s.engine.requestReset()
     s.placeSelectedSlot = null
-    s.angleStartAngle = null
+    clearAngleStart(s)
     clearTrajectoriesInternal(s)
-    pushOverlayPointer(s)
+    clearDotsInternal(s)
+    pushOverlayFull(s)
     syncOverlayWindow(s)
     broadcast()
   })
   ipcMain.handle('practice:set-rule', (_event, enabled: boolean) => {
     const value = Boolean(enabled)
     const s = session
-    if (
-      value &&
-      s &&
-      (s.advanced.placeMode || s.advanced.trajectoryEnabled || s.advanced.angleEnabled)
-    ) {
+    // 规则模拟只与自由摆球互斥；轨迹/角度可与规则同时开启
+    if (value && s && s.advanced.placeMode) {
       return getState()
     }
     const prefs = getPreferences()
@@ -1537,6 +1640,16 @@ export function initPractice(): void {
     if (s) {
       clearTrajectoriesInternal(s)
       s.engine.addLog('已清除全部轨迹')
+      broadcast()
+    }
+    return getState()
+  })
+  ipcMain.handle('practice:clear-dots', () => {
+    const s = session
+    if (s) {
+      clearDotsInternal(s)
+      s.engine.addLog('已清除全部白点')
+      syncOverlayWindow(s)
       broadcast()
     }
     return getState()

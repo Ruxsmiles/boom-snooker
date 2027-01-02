@@ -33,6 +33,7 @@ function applyUpdate(update: PracticeOverlayUpdate): void {
   if (update.trajectories !== undefined) overlay.trajectories = update.trajectories
   if (update.placement !== undefined) overlay.placement = update.placement
   if (update.angle !== undefined) overlay.angle = update.angle
+  if (update.dots !== undefined) overlay.dots = update.dots
   scheduleDraw()
 }
 
@@ -147,6 +148,45 @@ function draw(): void {
     const aStart = -ang.startAngle
     strokeRay(aStart, 0.85 * map.k * scale, 'rgba(255, 255, 255, 0.9)', [7, 5])
 
+    /* 可选：母球中心 → 起始点（光圈中心）虚线连接线 + 距离数值 */
+    if (ang.showDistance && ang.startPoint && ang.startDistance !== null) {
+      const sx = X(ang.startPoint.x)
+      const sy = Y(ang.startPoint.y)
+      ctx.save()
+      ctx.setLineDash([4, 4])
+      ctx.lineCap = 'round'
+      ctx.beginPath()
+      ctx.moveTo(vx, vy)
+      ctx.lineTo(sx, sy)
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)'
+      ctx.lineWidth = 4.5
+      ctx.stroke()
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)'
+      ctx.lineWidth = 2
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.beginPath()
+      ctx.arc(sx, sy, 3.5, 0, Math.PI * 2)
+      ctx.fillStyle = '#ffffff'
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)'
+      ctx.lineWidth = 1.5
+      ctx.stroke()
+      const len = Math.hypot(sx - vx, sy - vy) || 1
+      const mx = (vx + sx) / 2 - ((sy - vy) / len) * 14
+      const my = (vy + sy) / 2 + ((sx - vx) / len) * 14
+      const text = ang.startDistance.toFixed(2)
+      ctx.font = '13px "Microsoft YaHei", "PingFang SC", sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.lineWidth = 3.5
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.7)'
+      ctx.strokeText(text, mx, my)
+      ctx.fillStyle = '#ffffff'
+      ctx.fillText(text, mx, my)
+      ctx.restore()
+    }
+
     let aCur: number | null = null
     if (ang.cursorInTable && ang.currentAngle !== null && ang.cursor) {
       aCur = -ang.currentAngle
@@ -188,6 +228,22 @@ function draw(): void {
       ctx.fillText(text, tx, ty)
       ctx.restore()
     }
+  }
+
+  /* 右键白点（光圈中心标记） */
+  const dotR = Math.max(3, 0.02 * map.k * scale)
+  for (const dot of overlay.dots) {
+    const dx = X(dot.x)
+    const dy = Y(dot.y)
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(dx, dy, dotR, 0, Math.PI * 2)
+    ctx.fillStyle = dot.color
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)'
+    ctx.lineWidth = 1.5
+    ctx.stroke()
+    ctx.restore()
   }
 }
 

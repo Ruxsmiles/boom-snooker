@@ -49,6 +49,10 @@ export interface PracticePreferences {
   cueColor: string
   /** 角度测量快捷键（Electron accelerator，默认 F9） */
   angleHotkey: string
+  /** 角度测量：是否绘制母球中心到起始点（光圈中心）的虚线连接线并显示距离 */
+  angleShowDistance: boolean
+  /** 角度测量：绘制白点（右键标记）颜色 */
+  dotColor: string
 }
 
 /** 高级功能开关与选项（主进程是权威，推给渲染层显示） */
@@ -67,6 +71,14 @@ export interface PracticeAdvancedState {
   angleStartSet: boolean
   angleHotkey: string
   angleHotkeyError: string | null
+  /** 角度测量：是否显示母球到起始点的虚线连接线与距离 */
+  angleShowDistance: boolean
+  /** 角度测量：右键绘制白点开关 */
+  dotEnabled: boolean
+  /** 角度测量：白点颜色 */
+  dotColor: string
+  /** 已绘制的白点数量 */
+  dotCount: number
 }
 
 export interface PracticeAdvancedPatch {
@@ -78,6 +90,9 @@ export interface PracticeAdvancedPatch {
   shotColor?: string
   cueColor?: string
   angleEnabled?: boolean
+  angleShowDistance?: boolean
+  dotEnabled?: boolean
+  dotColor?: string
 }
 
 export interface PracticeLayoutSummary {
@@ -132,6 +147,19 @@ export interface PracticeAngleOverlay {
   degrees: number | null
   cursor: PracticePoint | null
   cursorInTable: boolean
+  /** 按快捷键时记录的光圈中心点（起始点） */
+  startPoint: PracticePoint | null
+  /** 母球中心到起始点的距离（球桌坐标单位） */
+  startDistance: number | null
+  /** 是否显示母球中心到起始点的虚线连接线与距离 */
+  showDistance: boolean
+}
+
+/** 覆盖层里一个右键标记点 */
+export interface PracticeDotView {
+  x: number
+  y: number
+  color: string
 }
 
 /** 覆盖层全量状态（初始化 / 变化时推） */
@@ -142,6 +170,7 @@ export interface PracticeOverlayState {
   trajectories: PracticeTrajectoryView[]
   placement: PracticePlacementOverlay
   angle: PracticeAngleOverlay
+  dots: PracticeDotView[]
 }
 
 /** 覆盖层增量更新（指针移动时只推摆球 + 角度） */
@@ -210,6 +239,8 @@ export interface PracticeApi {
   setAdvanced: (patch: PracticeAdvancedPatch) => Promise<PracticeState>
   /** 手动清除全部轨迹 */
   clearTrajectories: () => Promise<PracticeState>
+  /** 清除全部右键标记点 */
+  clearDots: () => Promise<PracticeState>
   /** 加载球局（内置或自定义）；规则模拟开着会自动关闭 */
   loadLayout: (id: string) => Promise<PracticeActionResult>
   /** 把当前球桌保存为自定义球局 */

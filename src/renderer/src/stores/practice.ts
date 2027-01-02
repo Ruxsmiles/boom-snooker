@@ -45,7 +45,11 @@ const INITIAL: PracticeState = {
     angleEnabled: false,
     angleStartSet: false,
     angleHotkey: 'F9',
-    angleHotkeyError: null
+    angleHotkeyError: null,
+    angleShowDistance: true,
+    dotEnabled: false,
+    dotColor: '#ffffff',
+    dotCount: 0
   },
   layouts: []
 }
@@ -134,6 +138,10 @@ export const usePracticeStore = defineStore('practice', () => {
     state.value = await window.api.practice.clearTrajectories()
   }
 
+  async function clearDots(): Promise<void> {
+    state.value = await window.api.practice.clearDots()
+  }
+
   async function loadLayout(id: string): Promise<PracticeActionResult> {
     const res = await window.api.practice.loadLayout(id)
     state.value = await window.api.practice.state()
@@ -181,6 +189,7 @@ export const usePracticeStore = defineStore('practice', () => {
     requestStop,
     setAdvanced,
     clearTrajectories,
+    clearDots,
     loadLayout,
     saveLayout,
     renameLayout,

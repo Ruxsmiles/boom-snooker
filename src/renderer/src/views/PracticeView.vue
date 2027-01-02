@@ -11,12 +11,7 @@ import { GAME_SIZE_LABEL } from '@renderer/stores/practice'
 
 const practice = usePracticeStore()
 const s = computed(() => practice.state)
-const advActive = computed(
-  () =>
-    s.value.advanced.placeMode ||
-    s.value.advanced.trajectoryEnabled ||
-    s.value.advanced.angleEnabled
-)
+const placeMode = computed(() => s.value.advanced.placeMode)
 
 async function onStart(): Promise<void> {
   try {
@@ -76,10 +71,10 @@ function onRuleChange(value: string | number | boolean): void {
             <p class="row__desc">
               红彩交替；红球没打完之前彩球进袋自动复位（优先自身点位，被占则占空置的最高分彩球点位，全部被占则朝顶库方向靠原位，粉/黑无空间时沿中心线朝开球区）；红球清完后按
               黄 → 绿 → 棕 → 蓝 → 粉 → 黑
-              顺序打彩球，打错也会复位。每次启动练习窗口默认开启；开启高级功能时会自动关闭。
+              顺序打彩球，打错也会复位。每次启动练习窗口默认开启；规则模拟只与自由摆球互斥（可同时开启轨迹绘制和角度测量）。
             </p>
           </div>
-          <el-switch :model-value="s.ruleEnabled" :disabled="advActive" @change="onRuleChange" />
+          <el-switch :model-value="s.ruleEnabled" :disabled="placeMode" @change="onRuleChange" />
         </div>
       </article>
 
@@ -89,23 +84,21 @@ function onRuleChange(value: string | number | boolean): void {
           <li>点「开始练习」会弹出练习窗口（最大化）并直接以斯诺克模式启动游戏。</li>
           <li>
             练习窗口三列布局：左右两列等宽，中间列与游戏画面等宽（当前
-            {{
-              GAME_SIZE_LABEL(s.gameWidth)
-            }}）。控制卡左上角是规则模拟开关（每次启动练习默认开启），右上角是球杆动画 +
+            {{ GAME_SIZE_LABEL(s.gameWidth) }}）。右上角是球杆动画 +
             当前击打目标球（实体球）；按钮行靠右（撤销/重做 +
-            游戏设置/切换大小窗口/重置球局三个图标按钮）；游戏窗口下方是状态与日志；右列上方是高级功能、下方是历史记录。
+            游戏设置/切换大小窗口/重置球局三个图标按钮）；游戏窗口下方是状态与日志；右列上方是高级功能（顶部为规则模拟开关）、下方是历史记录。
           </li>
           <li>
-            右列上方「高级功能」卡（球局 / 轨迹绘制 /
-            角度测量全部展开，不用切换）：球局（自由摆球、内置预设、
+            右列上方「高级功能」卡（规则模拟 / 球局 / 轨迹绘制 /
+            角度测量全部展开，不用切换）：规则模拟只与自由摆球互斥（可与轨迹、角度同时开启）；球局（自由摆球、内置预设、
             保存/改名/删除自定义球局）、轨迹（母球/母球碰球后/目标球轨迹开关、每杆颜色与母球颜色、最多保留
             6 杆、手动清除）、角度（自定义快捷键，默认
             F9，在球桌内按快捷键记录起始线后移动光标实时显示 0–180°
-            夹角）。轨迹与角度可同时开启；自由摆球与这两项互斥；开启任一高级功能也会自动关闭规则模拟。
+            夹角；可选显示母球到起始点的虚线连线与距离；可开启「绘制白点」，在球桌上按右键打点，颜色可配置）。自由摆球与规则、轨迹、角度均互斥；轨迹与角度可同时开启。
           </li>
           <li>
             快捷键：<b>F7</b> / 滚轮↑ 撤销上一杆，<b>F8</b> / 滚轮↓ 重做，<b>F10</b> 结束练习；
-            滚轮需鼠标在球桌上才生效。
+            快捷键与鼠标操作（左键/右键/滚轮）仅在练习窗口/游戏窗口处于前台时生效。
           </li>
           <li>结束练习（F10 / 练习窗口的关闭按钮）会关闭游戏并恢复主窗口。</li>
         </ul>

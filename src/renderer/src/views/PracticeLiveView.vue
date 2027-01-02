@@ -72,12 +72,8 @@ function onRuleChange(value: string | number | boolean): void {
 
 /* ────────────────────────── 右侧高级功能卡片（球局 / 轨迹 / 角度，全部展开） ────────────────────────── */
 
-const advActive = computed(
-  () =>
-    s.value.advanced.placeMode ||
-    s.value.advanced.trajectoryEnabled ||
-    s.value.advanced.angleEnabled
-)
+/** 规则模拟只与自由摆球互斥：摆球开启时规则开关置灰 */
+const ruleDisabled = computed(() => s.value.advanced.placeMode)
 
 const selectedLayoutId = ref('')
 const selectedLayout = computed(
@@ -121,7 +117,12 @@ function onRecordToggle(
   void practice.setAdvanced({ [key]: checked })
 }
 
-function onColorChange(key: 'shotColor' | 'cueColor', event: Event): void {
+function onAngleOptionToggle(key: 'angleShowDistance' | 'dotEnabled', event: Event): void {
+  const checked = (event.target as HTMLInputElement).checked
+  void practice.setAdvanced({ [key]: checked })
+}
+
+function onColorChange(key: 'shotColor' | 'cueColor' | 'dotColor', event: Event): void {
   const value = (event.target as HTMLInputElement).value
   if (/^#[0-9a-fA-F]{6}$/.test(value)) void practice.setAdvanced({ [key]: value })
 }
@@ -129,6 +130,11 @@ function onColorChange(key: 'shotColor' | 'cueColor', event: Event): void {
 function onClearTrajectories(): void {
   void practice.clearTrajectories()
   showAdvMessage('ok', '已清除全部轨迹')
+}
+
+function onClearDots(): void {
+  void practice.clearDots()
+  showAdvMessage('ok', '已清除全部白点')
 }
 
 function stepLayout(delta: number): void {
@@ -464,10 +470,6 @@ onBeforeUnmount(() => {
     <main ref="centerEl" class="live__center">
       <section class="ctrl card">
         <div class="ctrl__row ctrl__row--top">
-          <div class="rule-switch" :title="advActive ? '高级功能开启中，规则模拟已关闭' : ''">
-            <span class="rule-switch__label">规则模拟</span>
-            <el-switch :model-value="s.ruleEnabled" :disabled="advActive" @change="onRuleChange" />
-          </div>
           <div class="target" :aria-label="targetView.label" aria-live="polite">
             <svg class="cue" viewBox="0 0 120 16" aria-hidden="true">
               <defs>
@@ -614,7 +616,26 @@ onBeforeUnmount(() => {
       <section class="sidecard card adv">
         <div class="sidecard__head">
           <span class="sidecard__title">高级功能</span>
-          <span class="sidecard__meta">与规则模拟互斥 · 摆球与轨迹/角度互斥</span>
+          <span class="sidecard__meta">自由摆球与规则/轨迹/角度互斥</span>
+        </div>
+
+        <!-- 规则模拟（仅与自由摆球互斥，可与轨迹/角度同时开启） -->
+        <div class="adv__rule">
+          <div class="adv__rule-main">
+            <span class="adv__group-title">规则模拟</span>
+            <el-switch
+              :model-value="s.ruleEnabled"
+              :disabled="ruleDisabled"
+              @change="onRuleChange"
+            />
+          </div>
+          <span class="adv__rule-hint">
+            {{
+              ruleDisabled
+                ? '自由摆球开启中，规则模拟不可用'
+                : '仅与自由摆球互斥，可与轨迹/角度同时开启'
+            }}
+          </span>
         </div>
 
         <!-- 球局 -->
@@ -713,7 +734,7 @@ onBeforeUnmount(() => {
             {{
               s.advanced.placeMode
                 ? '点击球选中 → 点击落点放下；右键取消选中/退出'
-                : '加载球局或摆球前，规则模拟会自动关闭'
+                : '开启自由摆球会自动关闭规则模拟、轨迹绘制与角度测量'
             }}
           </p>
         </div>
@@ -780,8 +801,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <p class="adv__hint">
-            保留最近 6 杆（已有
-            {{ s.advanced.trajectoryCount }} 杆）；关闭会清除全部轨迹（撤销/重做不清除）
+            保留最近 6 杆（已有 {{ s.advanced.trajectoryCount }} 杆）；关闭清除，撤销/重做不清除
           </p>
         </div>
 
@@ -814,6 +834,44 @@ onBeforeUnmount(() => {
               球桌内按快捷键记录起始线，移动光标显示夹角
             </span>
           </div>
+          <div class="adv__row">
+            <label class="adv__option" title="在母球中心与起始点之间画虚线并显示距离">
+              <input
+                type="checkbox"
+                :checked="s.advanced.angleShowDistance"
+                @change="onAngleOptionToggle('angleShowDistance', $event)"
+              />
+              <span>距离连线</span>
+            </label>
+            <label class="adv__option" title="开启后鼠标在球桌上按右键绘制白点">
+              <input
+                type="checkbox"
+                :checked="s.advanced.dotEnabled"
+                @change="onAngleOptionToggle('dotEnabled', $event)"
+              />
+              <span>绘制白点</span>
+            </label>
+            <label class="adv__color">
+              <span>颜色</span>
+              <input
+                type="color"
+                :value="s.advanced.dotColor"
+                @change="onColorChange('dotColor', $event)"
+              />
+            </label>
+            <button
+              class="adv-btn"
+              type="button"
+              :disabled="s.advanced.dotCount === 0"
+              @click="onClearDots"
+            >
+              清除白点
+            </button>
+          </div>
+          <p class="adv__hint">
+            距离连线：母球中心→起始点虚线并显示距离；白点：球桌上按右键打点（已有
+            {{ s.advanced.dotCount }} 个）
+          </p>
           <p v-if="s.advanced.angleHotkeyError" class="adv__hint adv__hint--err">
             {{ s.advanced.angleHotkeyError }}
           </p>
@@ -1013,24 +1071,12 @@ onBeforeUnmount(() => {
 }
 
 .ctrl__row--top {
-  justify-content: space-between;
+  justify-content: flex-end;
 }
 
 .ctrl__row--actions {
   flex-wrap: wrap;
   justify-content: flex-end;
-}
-
-.rule-switch {
-  display: flex;
-  flex: none;
-  gap: 0.5rem;
-  align-items: center;
-}
-
-.rule-switch__label {
-  font-size: 0.8125rem;
-  color: var(--text-2);
 }
 
 /* 当前击打目标：球杆（带轻微推杆动画）+ 实体球，靠右显示 */
@@ -1362,22 +1408,44 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 
-/* 高级功能（球局 / 轨迹 / 角度，全部展开） */
+/* 高级功能（规则模拟 + 球局 / 轨迹 / 角度，全部展开） */
 .adv {
   gap: 0.125rem;
+  overflow-y: auto;
+}
+
+.adv .sidecard__head {
+  margin-bottom: 0.125rem;
+}
+
+.adv__rule {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0.125rem 0.5rem;
+  align-items: center;
+  padding-bottom: 0.125rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.adv__rule-main {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.adv__rule-hint {
+  font-size: 0.7rem;
+  color: var(--text-3);
 }
 
 .adv__group {
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 0.375rem;
-  padding: 0.5rem 0;
+  gap: 0.3rem;
+  padding: 0.25rem 0;
   border-bottom: 1px solid var(--border);
-}
-
-.sidecard__head + .adv__group {
-  padding-top: 0;
 }
 
 .adv__group:last-of-type {
